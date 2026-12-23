@@ -609,7 +609,6 @@
   <div style="padding: 10px 0 4px;">
     <button class="btn-confirm" onclick="confirmOrder()">✅ 注文確定・履歴に保存</button>
     <button id="last-order-btn" onclick="showLastOrder()" style="display:none;width:100%;margin-top:10px;padding:12px;background:#fff;color:var(--info);border:2px solid var(--info);border-radius:12px;font-size:15px;font-weight:800;cursor:pointer;font-family:inherit"></button>
-    <button id="fix-order-btn" onclick="recallTodayOrder()" style="display:none;width:100%;margin-top:10px;padding:12px;background:#fff;color:var(--order);border:2px solid var(--order);border-radius:12px;font-size:15px;font-weight:800;cursor:pointer;font-family:inherit"></button>
   </div>
   <div class="logic-box admin-only">
     <button onclick="var b=this.nextElementSibling;b.style.display=b.style.display==='none'?'block':'none';this.textContent=this.textContent.startsWith('▶')?'▼ 計算ロジック':'▶ 計算ロジック'"
@@ -1809,11 +1808,11 @@ function updateLastOrderBtn() {
   if (!btn) return;
   const entry = latestOrderEntry();
   btn.style.display = entry ? 'block' : 'none';
-  const fixBtn = document.getElementById('fix-order-btn');
-  const canFix = !!savedTodayInput();
-  fixBtn.style.display = canFix ? 'block' : 'none';
-  if (canFix) fixBtn.textContent = '✏️ 今日の注文を直す（' + floorLabel(currentFloor) + '）';
-  if (entry) btn.textContent = '📋 前回の注文を見る（' + floorLabel(currentFloor) + '・' + shortDate(entry.date) + '）';
+  if (!entry) return;
+  // ボタンは常に1つ。今日の注文があれば「今日の〜」、なければ「前回の〜」に切り替える
+  btn.textContent = savedTodayInput() ? '📋 今日の注文を見る・直す（' + floorLabel(currentFloor) + '）'
+    : entry.date === getTodayStr().replace(/-/g, '/') ? '📋 今日の注文を見る（' + floorLabel(currentFloor) + '）'
+    : '📋 前回の注文を見る（' + floorLabel(currentFloor) + '・' + shortDate(entry.date) + '）';
 }
 
 // 表示中の階で今日確定した注文の、在庫と注文数。どちらかの記録がなければ null
@@ -1888,7 +1887,11 @@ function showLastOrder() {
   document.getElementById('popup-delivery-date').textContent = dlvText;
   document.getElementById('popup-title-mobile').textContent = '📋 ' + shortDate(entry.date) + ' の注文（' + floorLabel(currentFloor) + '）';
   document.getElementById('popup-back-btn-mobile').textContent = '閉じる';
-  document.getElementById('popup-ok-btn-mobile').style.display = 'none';
+  // 今日の注文なら、ここから呼び出して直せる
+  const okBtn = document.getElementById('popup-ok-btn-mobile');
+  okBtn.style.display = savedTodayInput() ? '' : 'none';
+  okBtn.textContent = '✏️ 注文を直す';
+  okBtn.onclick = function() { closeOrderPopupMobile(); recallTodayOrder(); };
   document.getElementById('order-confirm-popup').style.display = 'flex';
 }
 
@@ -1909,6 +1912,7 @@ function confirmOrder() {
   document.getElementById('popup-title-mobile').textContent = '📋 注文内容の確認';
   document.getElementById('popup-back-btn-mobile').textContent = '戻る';
   document.getElementById('popup-ok-btn-mobile').style.display = '';
+  document.getElementById('popup-ok-btn-mobile').textContent = '✅ 確定して保存';
 
   var today = new Date();
   var dateStr = today.getFullYear() + '/' + ('0'+(today.getMonth()+1)).slice(-2) + '/' + ('0'+today.getDate()).slice(-2);
