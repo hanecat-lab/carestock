@@ -557,8 +557,8 @@
   </div>
   <div class="cat-tabs">
     <button class="tab tab-pad active" onclick="switchCat('pad', this)">パッド類<br><span style="font-size:10px;font-weight:600;opacity:0.8">表示中</span></button>
-    <button class="tab tab-pants" onclick="switchCat('pants', this)">リハパン</button>
     <button class="tab tab-tape" onclick="switchCat('tape', this)">テープ止め</button>
+    <button class="tab tab-pants" onclick="switchCat('pants', this)">リハパン</button>
     <button class="tab admin-only" id="tab-room" onclick="switchCat('room', this)">居室管理</button>
   </div>
 </div>
@@ -573,12 +573,12 @@
     <div id="popup-content-mobile" style="overflow-y:auto;flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr;gap:0 8px"></div>
     <div style="display:flex;gap:8px;margin:12px 0;flex-shrink:0">
       <div style="flex:1;border:2px solid var(--order);border-radius:8px;padding:6px;text-align:center">
-        <span style="font-size:10px;color:var(--ink-3);display:block">パッド計</span>
+        <span style="font-size:10px;color:var(--ink-3);display:block">パッド・テープ計</span>
         <span id="popup-pad-tot-mobile" style="font-size:22px;font-weight:900;color:var(--order)">0</span>
         <span style="font-size:12px;color:var(--ink-3);margin-left:4px">箱</span>
       </div>
       <div style="flex:1;border:2px solid var(--order);border-radius:8px;padding:6px;text-align:center">
-        <span style="font-size:10px;color:var(--ink-3);display:block">テープ・リハパン計</span>
+        <span style="font-size:10px;color:var(--ink-3);display:block">リハパン・吸水シート計</span>
         <span id="popup-tape-tot-mobile" style="font-size:22px;font-weight:900;color:var(--order)">0</span>
         <span style="font-size:12px;color:var(--ink-3);margin-left:4px">箱</span>
       </div>
@@ -989,7 +989,7 @@ const products = [
   { id:14, cat:"pants", name:"フィットパンツ M〜L",   short:"M〜L", color:null,     abs:null,     perBox:66,  perBag:22,  weeklyFixed:0 },
   { id:15, cat:"pants", name:"フィットパンツ L〜LL",  short:"L〜LL", color:null,     abs:null,     perBox:60,  perBag:20,  weeklyFixed:0 },
   // 吸水シート（計算なし・在庫と注文数のみ）
-  { id:16, cat:"tape",  name:"吸水シート",              short:"吸水シート", color:null, abs:null,     perBox:576, perBag:72,  weeklyFixed:null, special:true, bagPerBox:8 },
+  { id:16, cat:"pants", name:"吸水シート",              short:"吸水シート", color:null, abs:null,     perBox:576, perBag:72,  weeklyFixed:null, special:true, bagPerBox:8 },
 ];
 
 const FLOORS = ["2F", "3F"];
@@ -1162,7 +1162,7 @@ function buildCards() {
   container.innerHTML = "";
   products.forEach(function(p) {
     const card = document.createElement("div");
-    const isVisible = p.cat === currentCat || (currentCat === 'tape' && p.special);
+    const isVisible = p.cat === currentCat;
     card.className = "card" + (isVisible ? " visible" : "");
     card.id = "card-" + p.id;
 
@@ -1397,9 +1397,9 @@ function updateCard(pid) {
 }
 
 function updateSummary() {
-  const cats = ["pad","pants","tape"];
-  const group1 = ["pad"];
-  const group2 = ["tape","pants"];
+  const cats = ["pad","tape","pants"];
+  const group1 = ["pad","tape"];
+  const group2 = ["pants"];  // 吸水シートも下の「その他」でここに合算
   let totalBoxes = 0, totalPieces = 0, html = "";
   let group1Total = 0, group2Total = 0;
 
@@ -1421,13 +1421,14 @@ function updateSummary() {
     html += "</div>";
   });
 
-  // その他（吸水シートなど）：グループ合計には含めない
+  // その他（吸水シート）：リハパンと同じグループに合計する
   const others = products.filter(function(p) { return p.special && state[currentFloor][p.id].orderQty > 0; });
   if (others.length) {
     html += "<div class=\"summary-cat-label\">その他</div><div class=\"summary-items\">";
     others.forEach(function(p) {
       const qty = state[currentFloor][p.id].orderQty;
       totalBoxes += qty; totalPieces += qty * p.perBox;
+      group2Total += qty;
       html += "<div class=\"summary-item\">\n        <div class=\"summary-item-name\">" + (p.short || p.name) + "</div>\n        <div class=\"summary-item-qty\">" + (qty) + "箱</div>\n      </div>";
     });
     html += "</div>";
@@ -1436,8 +1437,8 @@ function updateSummary() {
   // 2グループ合計
   if (group1Total > 0 || group2Total > 0) {
     html += "<div style=\"display:flex;gap:10px;justify-content:flex-end;margin-top:8px;flex-wrap:wrap\">";
-    if (group1Total > 0) html += "<div style=\"background:rgba(255,255,255,0.7);border:2px solid var(--order);border-radius:12px;padding:8px 20px;text-align:center\"><div style=\"font-size:16px;font-weight:800;color:#1a1a1a\">パッド計</div><div style=\"font-size:26px;font-weight:800;color:var(--order)\">" + (group1Total) + "箱</div></div>";
-    if (group2Total > 0) html += "<div style=\"background:rgba(255,255,255,0.7);border:2px solid var(--order);border-radius:12px;padding:8px 20px;text-align:center\"><div style=\"font-size:16px;font-weight:800;color:#1a1a1a\">テープ・リハパン計</div><div style=\"font-size:26px;font-weight:800;color:var(--order)\">" + (group2Total) + "箱</div></div>";
+    if (group1Total > 0) html += "<div style=\"background:rgba(255,255,255,0.7);border:2px solid var(--order);border-radius:12px;padding:8px 4px;text-align:center\"><div style=\"font-size:15px;font-weight:800;color:#1a1a1a\">パッド・テープ計</div><div style=\"font-size:26px;font-weight:800;color:var(--order)\">" + (group1Total) + "箱</div></div>";
+    if (group2Total > 0) html += "<div style=\"background:rgba(255,255,255,0.7);border:2px solid var(--order);border-radius:12px;padding:8px 4px;text-align:center\"><div style=\"font-size:15px;font-weight:800;color:#1a1a1a\">リハパン・吸水シート計</div><div style=\"font-size:26px;font-weight:800;color:var(--order)\">" + (group2Total) + "箱</div></div>";
     html += "</div>";
   }
 
@@ -1761,12 +1762,12 @@ function getLastOrder(floor, pid) {
 function fillOrderPopup(qtyOf) {
   var catDef = [
     { label:'パッド類', cat:'pad', special:false },
-    { label:'リハビリパンツ', cat:'pants', special:false },
     { label:'テープ止め', cat:'tape', special:false },
+    { label:'リハビリパンツ', cat:'pants', special:false },
     { label:'その他', cat:null, special:true }
   ];
   var html = '';
-  var padTot = 0, tapeTot = 0;
+  var padTapeTot = 0, pantsSheetTot = 0;
   for (var i = 0; i < catDef.length; i++) {
     var g = catDef[i];
     var ordered = [];
@@ -1781,13 +1782,13 @@ function fillOrderPopup(qtyOf) {
       var op = ordered[k];
       var qty = qtyOf(op.id);
       html += '<div style="display:flex;align-items:center;justify-content:space-between;padding:4px 8px;background:#f9f9f9;border-radius:8px;margin-bottom:3px"><span style="font-size:14px;font-weight:700">' + (op.short||op.name) + '</span><span style="white-space:nowrap"><span style="font-size:18px;font-weight:900;color:var(--order)">' + qty + '</span><span style="font-size:12px;color:var(--ink-3);margin-left:4px">箱</span></span></div>';
-      if (op.cat === 'pad') padTot += qty;
-      else if (!op.special) tapeTot += qty;
+      if (op.cat === 'pad' || op.cat === 'tape') padTapeTot += qty;
+      else pantsSheetTot += qty;
     }
   }
   document.getElementById('popup-content-mobile').innerHTML = html;
-  document.getElementById('popup-pad-tot-mobile').textContent = padTot;
-  document.getElementById('popup-tape-tot-mobile').textContent = tapeTot;
+  document.getElementById('popup-pad-tot-mobile').textContent = padTapeTot;
+  document.getElementById('popup-tape-tot-mobile').textContent = pantsSheetTot;
 }
 
 // 表示中の階の、最新の確定済み注文
