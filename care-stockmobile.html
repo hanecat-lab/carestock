@@ -609,6 +609,7 @@
   <div style="padding: 10px 0 4px;">
     <button class="btn-confirm" onclick="confirmOrder()">✅ 注文確定・履歴に保存</button>
     <button id="last-order-btn" onclick="showLastOrder()" style="display:none;width:100%;margin-top:10px;padding:12px;background:#fff;color:var(--info);border:2px solid var(--info);border-radius:12px;font-size:15px;font-weight:800;cursor:pointer;font-family:inherit"></button>
+    <button id="fix-order-btn" onclick="recallTodayOrder()" style="display:none;width:100%;margin-top:10px;padding:12px;background:#fff;color:var(--order);border:2px solid var(--order);border-radius:12px;font-size:15px;font-weight:800;cursor:pointer;font-family:inherit"></button>
   </div>
   <div class="logic-box admin-only">
     <button onclick="var b=this.nextElementSibling;b.style.display=b.style.display==='none'?'block':'none';this.textContent=this.textContent.startsWith('▶')?'▼ 計算ロジック':'▶ 計算ロジック'"
@@ -1808,7 +1809,64 @@ function updateLastOrderBtn() {
   if (!btn) return;
   const entry = latestOrderEntry();
   btn.style.display = entry ? 'block' : 'none';
+  const fixBtn = document.getElementById('fix-order-btn');
+  const canFix = !!savedTodayInput();
+  fixBtn.style.display = canFix ? 'block' : 'none';
+  if (canFix) fixBtn.textContent = '✏️ 今日の注文を直す（' + floorLabel(currentFloor) + '）';
   if (entry) btn.textContent = '📋 前回の注文を見る（' + floorLabel(currentFloor) + '・' + shortDate(entry.date) + '）';
+}
+
+// 表示中の階で今日確定した注文の、在庫と注文数。どちらかの記録がなければ null
+// （在庫だけ0のまま上書きされるのを防ぐため、両方そろっているときだけ呼び出せるようにする）
+function savedTodayInput() {
+  const today = getTodayStr().replace(/-/g, '/');
+  const entry = latestOrderEntry();
+  if (!entry || entry.date !== today) return null;
+  let rec = null;
+  try {
+    rec = JSON.parse(localStorage.getItem('diaper_sun_hist_' + currentFloor) || '[]')
+      .find(function(h) { return h.date === today; });
+  } catch(e) {}
+  if (!rec || !rec.stocks) return null;
+  const input = {};
+  products.forEach(function(p) {
+    const st = rec.stocks[p.id] || {};
+    const o = entry.orders[p.id];
+    input[p.id] = {
+      stockBoxes: parseInt(st.boxes) || 0,
+      stockBags: parseInt(st.bags) || 0,
+      orderQty: parseInt(o && typeof o === 'object' ? o.qty : o) || 0
+    };
+  });
+  return input;
+}
+
+// 今日確定した内容を入力欄に戻す。直したあと、通常どおり確定すると上書きになる
+function recallTodayOrder() {
+  const input = savedTodayInput();
+  if (!input) { updateLastOrderBtn(); return; }
+  const floor = currentFloor;
+  const fields = ['stockBoxes', 'stockBags', 'orderQty'];
+  const cur = state[floor];
+  const hasInput = products.some(function(p) { return fields.some(function(k) { return cur[p.id][k] > 0; }); });
+  const differs = products.some(function(p) { return fields.some(function(k) { return (cur[p.id][k] || 0) !== input[p.id][k]; }); });
+  const apply = function() {
+    products.forEach(function(p) { fields.forEach(function(k) { cur[p.id][k] = input[p.id][k]; }); });
+    if (_draftTimer) { clearTimeout(_draftTimer); _draftTimer = null; }
+    _draftDeferred[floor] = false;
+    clearDraft(floor);
+    // 呼び出しただけで何も直さずに閉じたときは、次回に復元を尋ねない
+    _committedSnapshot = { floor: floor, json: JSON.stringify(draftDataOf(floor)) };
+    syncInputsToState();
+    refreshOpenPanels();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    showToast('✏️ 今日の注文を呼び出しました。数を直してください');
+  };
+  if (hasInput && differs) {
+    showConfirmMobile('今入力している数字を消して、\n今日保存した注文を呼び出しますか？', apply, null, '呼び出す', 'いいえ');
+  } else {
+    apply();
+  }
 }
 
 // 確定済みの注文を大きな一覧で開き直す（表示のみ。保存はしない）
