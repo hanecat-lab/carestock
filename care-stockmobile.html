@@ -569,7 +569,7 @@
 
 <div id="order-confirm-popup" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:10000;align-items:center;justify-content:center;padding:20px;box-sizing:border-box">
   <div style="background:#fff;border-radius:16px;padding:20px;width:100%;max-width:420px;max-height:100%;display:flex;flex-direction:column;box-shadow:0 8px 32px rgba(0,0,0,0.25);box-sizing:border-box">
-    <div style="font-size:18px;font-weight:900;color:#2e7d32;margin-bottom:12px;text-align:center;border-bottom:2px solid #a5d6a7;padding-bottom:8px">📋 注文内容の確認</div>
+    <div id="popup-title-mobile" style="font-size:18px;font-weight:900;color:#2e7d32;margin-bottom:12px;text-align:center;border-bottom:2px solid #a5d6a7;padding-bottom:8px">📋 注文内容の確認</div>
     <div id="popup-content-mobile" style="overflow-y:auto;flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr;gap:0 8px"></div>
     <div style="display:flex;gap:8px;margin:12px 0;flex-shrink:0">
       <div style="flex:1;border:2px solid var(--order);border-radius:8px;padding:6px;text-align:center">
@@ -586,7 +586,7 @@
     <div style="color:var(--danger);font-size:18px;text-align:center;margin:8px 0 2px;flex-shrink:0">用紙に記入して下さい。</div>
     <div id="popup-delivery-date" style="color:var(--danger);font-size:18px;text-align:center;margin-bottom:8px;flex-shrink:0"></div>
     <div style="display:flex;gap:10px;flex-shrink:0">
-      <button onclick="closeOrderPopupMobile()" style="flex:1;padding:12px;background:#f5f5f5;color:var(--ink-3);border:2px solid #ddd;border-radius:12px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit">戻る</button>
+      <button id="popup-back-btn-mobile" onclick="closeOrderPopupMobile()" style="flex:1;padding:12px;background:#f5f5f5;color:var(--ink-3);border:2px solid #ddd;border-radius:12px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit">戻る</button>
       <button id="popup-ok-btn-mobile" style="flex:1;padding:12px;background:#fff;color:#2e7d32;border:2px solid #2e7d32;border-radius:12px;font-size:16px;font-weight:900;cursor:pointer;font-family:inherit">✅ 確定して保存</button>
     </div>
   </div>
@@ -608,6 +608,7 @@
   <div id="total-pieces" style="display:none">0</div>
   <div style="padding: 10px 0 4px;">
     <button class="btn-confirm" onclick="confirmOrder()">✅ 注文確定・履歴に保存</button>
+    <button id="last-order-btn" onclick="showLastOrder()" style="display:none;width:100%;margin-top:10px;padding:12px;background:#fff;color:var(--info);border:2px solid var(--info);border-radius:12px;font-size:15px;font-weight:800;cursor:pointer;font-family:inherit"></button>
   </div>
   <div class="logic-box admin-only">
     <button onclick="var b=this.nextElementSibling;b.style.display=b.style.display==='none'?'block':'none';this.textContent=this.textContent.startsWith('▶')?'▼ 計算ロジック':'▶ 計算ロジック'"
@@ -1756,19 +1757,8 @@ function getLastOrder(floor, pid) {
   return null;
 }
 
-function confirmOrder() {
-  var anyOrder = false;
-  products.forEach(function(p) { if (state[currentFloor][p.id].orderQty > 0) anyOrder = true; });
-  if (!anyOrder) {
-    // 注文がなくても在庫は記録しておきたい（実測消費の計算に使うため）
-    const t = new Date();
-    const ds = t.getFullYear() + '/' + ('0'+(t.getMonth()+1)).slice(-2) + '/' + ('0'+t.getDate()).slice(-2);
-    showConfirmMobile(
-      '注文はありません。\n\n今の在庫を保存しますか？\n記録しておくと実測消費の計算に使われます。\n\n※ 注文履歴には残りません（在庫の記録だけです）',
-      function() { saveStockOnly(ds); }, null, '保存する', 'いいえ');
-    return;
-  }
-
+// 注文一覧ポップアップの中身（商品・合計）を作る。確定前の確認と、確定後の再表示で共用
+function fillOrderPopup(qtyOf) {
   var catDef = [
     { label:'パッド類', cat:'pad', special:false },
     { label:'リハビリパンツ', cat:'pants', special:false },
@@ -1783,13 +1773,13 @@ function confirmOrder() {
     for (var j = 0; j < products.length; j++) {
       var p = products[j];
       var match = g.special ? p.special : (p.cat === g.cat && !p.special);
-      if (match && (state[currentFloor][p.id].orderQty || 0) > 0) ordered.push(p);
+      if (match && qtyOf(p.id) > 0) ordered.push(p);
     }
     if (!ordered.length) continue;
     html += '<div style="font-size:10px;font-weight:700;color:var(--ink-3);margin:8px 0 3px;grid-column:1/-1">▼ ' + g.label + '</div>';
     for (var k = 0; k < ordered.length; k++) {
       var op = ordered[k];
-      var qty = state[currentFloor][op.id].orderQty || 0;
+      var qty = qtyOf(op.id);
       html += '<div style="display:flex;align-items:center;justify-content:space-between;padding:4px 8px;background:#f9f9f9;border-radius:8px;margin-bottom:3px"><span style="font-size:14px;font-weight:700">' + (op.short||op.name) + '</span><span style="white-space:nowrap"><span style="font-size:18px;font-weight:900;color:var(--order)">' + qty + '</span><span style="font-size:12px;color:var(--ink-3);margin-left:4px">箱</span></span></div>';
       if (op.cat === 'pad') padTot += qty;
       else if (!op.special) tapeTot += qty;
@@ -1798,6 +1788,68 @@ function confirmOrder() {
   document.getElementById('popup-content-mobile').innerHTML = html;
   document.getElementById('popup-pad-tot-mobile').textContent = padTot;
   document.getElementById('popup-tape-tot-mobile').textContent = tapeTot;
+}
+
+// 表示中の階の、最新の確定済み注文
+function latestOrderEntry() {
+  const list = loadHistory().filter(function(h) { return h.floor === currentFloor && h.date && h.orders; });
+  return list.length ? list[list.length - 1] : null;
+}
+
+// "2026/06/01" → "6/1"
+function shortDate(s) {
+  const a = s.split('/');
+  return parseInt(a[1], 10) + '/' + parseInt(a[2], 10);
+}
+
+function updateLastOrderBtn() {
+  const btn = document.getElementById('last-order-btn');
+  if (!btn) return;
+  const entry = latestOrderEntry();
+  btn.style.display = entry ? 'block' : 'none';
+  if (entry) btn.textContent = '📋 前回の注文を見る（' + floorLabel(currentFloor) + '・' + shortDate(entry.date) + '）';
+}
+
+// 確定済みの注文を大きな一覧で開き直す（表示のみ。保存はしない）
+function showLastOrder() {
+  const entry = latestOrderEntry();
+  if (!entry) return;
+  fillOrderPopup(function(pid) {
+    const o = entry.orders[pid];
+    return parseInt(o && typeof o === 'object' ? o.qty : o) || 0;
+  });
+  // 納品日は、この注文の確定時に保存した記録があるときだけ出す
+  let rec = null;
+  try { rec = JSON.parse(localStorage.getItem('diaper_thu_record_' + currentFloor) || 'null'); } catch(e) {}
+  let dlvText = '';
+  if (rec && rec.date === entry.date && rec.deliveryDate) {
+    const d = new Date(rec.deliveryDate + 'T00:00:00');
+    dlvText = '納品希望日：' + (d.getMonth()+1) + '/' + d.getDate() + '（' + DAY_NAMES[d.getDay()] + '）';
+  }
+  document.getElementById('popup-delivery-date').textContent = dlvText;
+  document.getElementById('popup-title-mobile').textContent = '📋 ' + shortDate(entry.date) + ' の注文（' + floorLabel(currentFloor) + '）';
+  document.getElementById('popup-back-btn-mobile').textContent = '閉じる';
+  document.getElementById('popup-ok-btn-mobile').style.display = 'none';
+  document.getElementById('order-confirm-popup').style.display = 'flex';
+}
+
+function confirmOrder() {
+  var anyOrder = false;
+  products.forEach(function(p) { if (state[currentFloor][p.id].orderQty > 0) anyOrder = true; });
+  if (!anyOrder) {
+    // 注文がなくても在庫は記録しておきたい（実測消費の計算に使うため）
+    const t = new Date();
+    const ds = t.getFullYear() + '/' + ('0'+(t.getMonth()+1)).slice(-2) + '/' + ('0'+t.getDate()).slice(-2);
+    showConfirmMobile(
+      '注文はありません。\n\n今の在庫を保存しますか？\n記録しておくと実測消費の計算に使われます。\n\n※ 注文履歴には残りません（在庫の記録だけです）',
+      function() { saveStockOnly(ds); }, null, '保存する', 'いいえ');
+    return;
+  }
+
+  fillOrderPopup(function(pid) { return state[currentFloor][pid].orderQty || 0; });
+  document.getElementById('popup-title-mobile').textContent = '📋 注文内容の確認';
+  document.getElementById('popup-back-btn-mobile').textContent = '戻る';
+  document.getElementById('popup-ok-btn-mobile').style.display = '';
 
   var today = new Date();
   var dateStr = today.getFullYear() + '/' + ('0'+(today.getMonth()+1)).slice(-2) + '/' + ('0'+today.getDate()).slice(-2);
@@ -2009,6 +2061,7 @@ function renderThuCheck() {
 }
 
 function renderHistory() {
+  updateLastOrderBtn();
   const body = document.getElementById('history-body');
   if (!body) return;
   const hist = loadHistory().filter(function(h) { return h.floor === currentFloor; }).reverse();
@@ -2016,7 +2069,7 @@ function renderHistory() {
     body.innerHTML = '<div class="history-empty">まだ履歴がありません</div>';
     return;
   }
-  const prods = products.filter(function(p) { return !p.special; });
+  const prods = products;
   let html = '<div style="overflow-x:auto"><table style="border-collapse:collapse;font-size:11px;min-width:100%">';
   html += '<tr style="background:#f0f0f0"><th style="padding:4px 6px;text-align:left;white-space:nowrap">商品</th>';
   hist.forEach(function(h) {
@@ -4047,6 +4100,7 @@ checkAndResetIfNewDay();
 buildCards();
 syncInputsToState();
 renderThuCheck();
+updateLastOrderBtn();
 updateSaveDateLabel();
 products.forEach(function(p) { updatePrevBadge(p.id); });
 updateWeeklyDisplay();
