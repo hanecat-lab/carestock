@@ -17,15 +17,28 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Stamp version
-        run: |
-          VER=$(date +%s)
-          sed -i "s/var _APP_V = '[^']*'/var _APP_V = '$VER'/" care-stockmobile.html order-table.html
-
-      - name: Commit if changed
+      - name: Stamp version and push
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add care-stockmobile.html order-table.html
-          git diff --staged --quiet || git commit -m "chore: auto-stamp version $VER [skip ci]"
-          git push
+
+          stamp() {
+            VER=$(date +%s)
+            sed -i "s/var _APP_V = '[^']*'/var _APP_V = '$VER'/" care-stockmobile.html order-table.html
+          }
+
+          # 番号を付けている間に別の更新が main に入ると push が断られる。
+          # その時は最新の main を取り直し、番号を付け直してからもう一度送る（5回まで）
+          for TRY in 1 2 3 4 5; do
+            stamp
+            git add care-stockmobile.html order-table.html
+            if git diff --staged --quiet; then exit 0; fi
+            git commit -m "chore: auto-stamp version $VER [skip ci]"
+            if git push origin HEAD:main; then exit 0; fi
+            echo "main が先に進んでいたため、取り直します（$TRY 回目）"
+            sleep $((TRY * 2))
+            git fetch origin main
+            git reset --hard origin/main
+          done
+          echo "::error::5回試しても、版の番号を main に送れませんでした"
+          exit 1
