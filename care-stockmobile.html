@@ -1473,6 +1473,7 @@ function updateMoneySummary() {
 function onInput(pid, field, val) {
   state[currentFloor][pid][field] = Math.max(0, parseInt(val) || 0);
   updateCard(pid);
+  _inputDate[currentFloor] = getTodayStr();
   _draftDeferred[currentFloor] = false;   // 実際に入力し直したら、このフロアの×による保留を解除する
   scheduleDraftSave();
 }
@@ -1494,10 +1495,14 @@ function draftDataOf(floor) {
 var _committedSnapshot = null;
 // ×で判断を保留した状態。画面が空のままでも下書きを消さない
 var _draftDeferred = { '2F': false, '3F': false };
+// 未保存の入力を最後に実際に行った日（なければ null）。復元の確認はこの日だけ出す。
+// 下書きの保存日時は裏に回すたびに更新されるため、当日かどうかの判定には使えない
+var _inputDate = { '2F': null, '3F': null };
 
 function saveDraft(floor) {
   if (!canTouchDraft()) return;   // 起動時の復元確認が済むまでは下書きを触らない
   if (_draftDeferred[floor]) return;   // ×で判断を保留中は、下書きを上書きも削除もしない
+  if (!_inputDate[floor]) return;   // 未保存の入力がない（1日使用量の反映だけでは下書きを作らない）
   var data = draftDataOf(floor);
   var hasAny = products.some(function(p) {
     var d = data[p.id];
@@ -1507,7 +1512,7 @@ function saveDraft(floor) {
   // 注文確定した内容そのままなら、救うべき作業は無い
   if (_committedSnapshot && _committedSnapshot.floor === floor
       && _committedSnapshot.json === JSON.stringify(data)) { clearDraft(floor); return; }
-  localStorage.setItem(draftKey(floor), JSON.stringify({ ts: Date.now(), data: data }));
+  localStorage.setItem(draftKey(floor), JSON.stringify({ ts: Date.now(), date: _inputDate[floor], data: data }));
 }
 
 function clearDraft(floor) { localStorage.removeItem(draftKey(floor)); }
@@ -1589,7 +1594,10 @@ function checkDraftOnStartup() {
     if (!raw) return;
     var draft;
     try { draft = JSON.parse(raw); } catch(e) { clearDraft(floor); return; }
-    if (new Date(draft.ts).toDateString() !== new Date().toDateString()) { clearDraft(floor); return; }
+    // date のない旧形式の下書きだけは、従来どおり保存日時で判定する
+    var isToday = draft.date ? draft.date === getTodayStr()
+      : new Date(draft.ts).toDateString() === new Date().toDateString();
+    if (!isToday) { clearDraft(floor); return; }
     if (!draftDiffersFromState(floor, draft.data)) { clearDraft(floor); return; }  // 失われていない
     queue.push({ floor: floor, draft: draft });
   });
@@ -1602,6 +1610,7 @@ function checkDraftOnStartup() {
     var floor = item.floor, draft = item.draft;
     showDraftRestoreDialog(function() {        // 復元する
       restoreDraft(floor, draft.data);
+      _inputDate[floor] = draft.date || getTodayStr();
       // 表示中でないフロアは、開く前に落ちても失わないよう下書きを残す（次の入力・確定で更新/削除される）
       if (floor === currentFloor) clearDraft(floor);
       _draftDeferred[floor] = false;
@@ -1855,6 +1864,7 @@ function recallTodayOrder() {
     _draftDeferred[floor] = false;
     clearDraft(floor);
     // 呼び出しただけで何も直さずに閉じたときは、次回に復元を尋ねない
+    _inputDate[floor] = null;
     _committedSnapshot = { floor: floor, json: JSON.stringify(draftDataOf(floor)) };
     syncInputsToState();
     refreshOpenPanels();
@@ -1961,6 +1971,7 @@ function saveStockOnly(dateStr) {
   fbWrite(glKey, glJson);
   // 記録した内容は確定扱いにし、下書き復元で聞かれないようにする
   clearDraft(currentFloor);
+  _inputDate[currentFloor] = null;
   _committedSnapshot = { floor: currentFloor, json: JSON.stringify(draftDataOf(currentFloor)) };
   showToast('💾 ' + floorLabel(currentFloor) + 'の在庫を記録しました');
   products.forEach(function(p) { updateCard(p.id); });
@@ -2049,6 +2060,7 @@ function doConfirmOrder(dateStr) {
   products.forEach(function(p) { updatePrevBadge(p.id); });
   clearDraft(currentFloor);
   // 確定内容を記録し、このまま閉じても次回に復元を尋ねないようにする
+  _inputDate[currentFloor] = null;
   _committedSnapshot = { floor: currentFloor, json: JSON.stringify(draftDataOf(currentFloor)) };
   products.forEach(function(p) { updateCard(p.id); });
   refreshOpenPanels();   // 開いているパネル（金額グラフ含む）へ確定内容を反映
