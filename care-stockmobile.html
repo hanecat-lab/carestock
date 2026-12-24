@@ -642,6 +642,11 @@
     <div class="history-toggle" id="history-toggle-icon">▼ 開く</div>
   </div>
   <div id="history-body" style="display:none"></div>
+  <div class="history-header admin-only" onclick="togglePastMobile()" id="past-header" style="margin-top:4px;display:none">
+    <div class="history-header-title">✍️ アプリを使わなかった日の記録</div>
+    <div class="history-toggle" id="past-toggle-icon">▼ 開く</div>
+  </div>
+  <div id="past-mobile" class="admin-only" style="display:none;margin-top:4px"></div>
   <div class="history-header admin-only" onclick="toggleSunHistMobile()" id="sun-hist-header" style="margin-top:4px;display:none">
     <div class="history-header-title">📅 来週日曜在庫予想 履歴</div>
     <div class="history-toggle" id="sun-hist-toggle-icon">▼ 開く</div>
@@ -1656,6 +1661,7 @@ function switchFloor(floor, btn) {
   if (isAdminMode) showWeeklyInputs(true);
   if (currentCat === 'room') buildRoomSection();
   refreshOpenPanels();
+  if (document.getElementById('past-mobile').style.display !== 'none') renderPastMobile();
 }
 
 function switchCat(cat, btn) {
@@ -2502,6 +2508,200 @@ function renderUsageMobile() {
         + '<br>※ 下限を下回る係数は、居室予定が実態より多いことを示します。買いだめ等で在庫に余剰がある場合は正常な値なので、'
         + '「内容を確認して採用」から影響を確かめたうえで採用できます。</div>';
   panel.innerHTML = html;
+}
+
+// --- アプリを使わなかった日の記録（管理者のみ） ---
+// 紙だけで注文した日の注文数と在庫を、あとから日付を指定して記録する。
+// 保存前の入力は階ごとにここへ持つ（注文入力の state には触らない）
+var _pastForm = { '2F': { date: '', vals: {} }, '3F': { date: '', vals: {} } };
+
+function togglePastMobile() {
+  var panel = document.getElementById('past-mobile');
+  var icon = document.getElementById('past-toggle-icon');
+  var isOpen = panel.style.display !== 'none';
+  panel.style.display = isOpen ? 'none' : 'block';
+  icon.textContent = isOpen ? '▼ 開く' : '▲ 閉じる';
+  if (!isOpen) renderPastMobile();
+}
+
+// 紙の注文管理シートと同じ並び
+function pastProducts() {
+  return ['pad', 'tape', 'pants'].reduce(function(list, cat) {
+    return list.concat(products.filter(function(p) { return p.cat === cat; }));
+  }, []);
+}
+
+function readFloorLog(prefix, floor) {
+  try { return JSON.parse(localStorage.getItem(prefix + floor) || '[]'); } catch(e) { return []; }
+}
+
+// その日の既存の記録を入力欄の形にする。なければ null
+function pastRecordOf(floor, date) {
+  var g = readFloorLog('diaper_graph_log_', floor).find(function(r) { return r.date === date; });
+  var sun = readFloorLog('diaper_sun_hist_', floor).find(function(r) { return r.date === date; });
+  var h = loadHistory().find(function(r) { return r.date === date && r.floor === floor; });
+  if (!g && !sun && !h) return null;
+  var vals = {};
+  products.forEach(function(p) {
+    var v = { boxes: '', bags: '', qty: '' };
+    var st = sun && sun.stocks && sun.stocks[p.id];
+    var gd = g && g.data && g.data[p.id];
+    if (st) { v.boxes = parseInt(st.boxes) || 0; v.bags = parseInt(st.bags) || 0; }
+    else if (gd && gd.s != null) { v.boxes = Math.floor(gd.s / p.perBox); v.bags = Math.round((gd.s % p.perBox) / p.perBag); }
+    var o = h && h.orders ? h.orders[p.id] : undefined;
+    var q = o !== undefined && o !== null ? (typeof o === 'object' ? o.qty : o) : (gd ? gd.o : 0);
+    v.qty = parseInt(q) || '';
+    vals[p.id] = v;
+  });
+  return vals;
+}
+
+function pastDateLabel(date) {
+  return shortDate(date) + '（' + DAY_NAMES[parseHistDate(date).getDay()] + '）';
+}
+
+function onPastDate(iso) {
+  var f = _pastForm[currentFloor];
+  f.date = iso ? iso.replace(/-/g, '/') : '';
+  var rec = f.date ? pastRecordOf(currentFloor, f.date) : null;
+  // 既存の日を選んだらその数字を出す。既存の日から新しい日へ移ったら空に戻す
+  if (rec) f.vals = rec;
+  else if (f.loaded) f.vals = {};
+  f.loaded = !!rec;
+  renderPastMobile();
+}
+
+function onPastInput(pid, field, val) {
+  var f = _pastForm[currentFloor];
+  if (!f.vals[pid]) f.vals[pid] = { boxes: '', bags: '', qty: '' };
+  f.vals[pid][field] = val === '' ? '' : Math.max(0, parseInt(val) || 0);
+}
+
+function renderPastMobile() {
+  var panel = document.getElementById('past-mobile');
+  if (!panel) return;
+  var f = _pastForm[currentFloor];
+  var min = new Date(); min.setFullYear(min.getFullYear() - 1); min.setDate(min.getDate() + 1);
+  var minIso = min.getFullYear() + '-' + ('0'+(min.getMonth()+1)).slice(-2) + '-' + ('0'+min.getDate()).slice(-2);
+  var html = '<div style="padding:10px;background:#fff;border:1px solid #cfe3cf;border-radius:12px">'
+    + '<div style="font-size:18px;font-weight:800;color:#1a4a3a">' + floorLabel(currentFloor) + 'の記録</div>'
+    + '<div style="font-size:12px;color:var(--ink-3);margin:2px 0 10px;line-height:1.6">紙だけで注文した日の数字を、あとから入れられます。階は画面の上で切り替えます。</div>'
+    + '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px"><label for="past-date" style="font-size:14px;font-weight:700">注文した日</label>'
+    + '<input type="date" id="past-date" value="' + f.date.replace(/\//g, '-') + '" min="' + minIso + '" max="' + getTodayStr() + '" onchange="onPastDate(this.value)"'
+    + ' style="font-size:16px;padding:8px;font-family:inherit;border:1.5px solid #a5c8a5;border-radius:8px;background:#fff;color:#1a1a1a">'
+    + (f.date ? '<b style="font-size:15px">' + pastDateLabel(f.date) + '</b>' : '') + '</div>';
+  if (f.loaded) html += '<div style="font-size:13px;font-weight:700;color:var(--order);margin-bottom:8px">この日の記録があります。保存すると上書きします。</div>';
+  html += '<table style="border-collapse:collapse;width:100%;font-size:14px;table-layout:fixed"><colgroup><col style="width:31%"><col><col><col></colgroup>'
+    + '<tr style="background:#f0f0f0"><th style="padding:6px;text-align:left">商品</th><th style="padding:6px 2px">在庫<br>箱</th><th style="padding:6px 2px">在庫<br>袋</th><th style="padding:6px 2px;color:var(--order)">注文<br>箱</th></tr>';
+  var lastCat = null;
+  pastProducts().forEach(function(p) {
+    var cat = p.special ? 'その他' : p.cat === 'pad' ? 'パッド類' : p.cat === 'tape' ? 'テープ止め' : 'リハパン';
+    if (cat !== lastCat) html += '<tr><td colspan="4" style="padding:8px 6px 3px;font-size:12px;font-weight:700;color:var(--ink-3)">▼ ' + cat + '</td></tr>';
+    lastCat = cat;
+    var v = f.vals[p.id] || { boxes: '', bags: '', qty: '' };
+    var cell = function(field, name, bg) {
+      return '<td style="padding:3px"><input type="number" inputmode="numeric" min="0" id="past-' + field + '-' + p.id + '" value="' + v[field] + '"'
+        + ' aria-label="' + (p.short || p.name) + ' ' + name + '" oninput="onPastInput(' + p.id + ',\'' + field + '\',this.value)"'
+        + ' style="width:100%;height:44px;font-size:18px!important;font-weight:700;text-align:center;font-family:inherit;border:1.5px solid #ccc;border-radius:8px;background:' + bg + ';color:#1a1a1a;box-sizing:border-box;padding:0"></td>';
+    };
+    html += '<tr style="border-bottom:1px solid #eee"><td style="padding:4px 6px;font-weight:700">' + (p.short || p.name) + '</td>'
+      + cell('boxes', '在庫の箱数', '#fffde7') + cell('bags', '在庫の袋数', '#eef2ff') + cell('qty', '注文の箱数', '#fff5f5') + '</tr>';
+  });
+  html += '</table>'
+    + '<button id="past-save-btn" onclick="confirmPastRecord()" style="width:100%;margin-top:12px;padding:14px;border:2px solid var(--order);border-radius:12px;background:var(--order);color:#fff;font-size:17px;font-weight:800;cursor:pointer;font-family:inherit">この日の記録を保存</button></div>';
+  panel.innerHTML = html;
+}
+
+function confirmPastRecord() {
+  var floor = currentFloor, f = _pastForm[floor];
+  if (!f.date) { showToast('⚠ 注文した日を選んでください'); return; }
+  var d = parseHistDate(f.date), today = new Date();
+  var min = new Date(today); min.setFullYear(min.getFullYear() - 1);
+  if (f.date > getTodayStr().replace(/-/g, '/')) { showToast('⚠ 未来の日は記録できません'); return; }
+  if (d <= min) { showToast('⚠ 1年より前の日は記録できません'); return; }
+  var any = false, group1 = 0, group2 = 0, blanks = [], input = {};
+  pastProducts().forEach(function(p) {
+    var v = f.vals[p.id] || { boxes: '', bags: '', qty: '' };
+    if (v.boxes !== '' || v.bags !== '' || v.qty !== '') any = true;
+    if (v.boxes === '' && v.bags === '') blanks.push(p.short || p.name);
+    input[p.id] = { boxes: v.boxes || 0, bags: v.bags || 0, qty: v.qty || 0 };
+    if (p.cat === 'pants') group2 += input[p.id].qty; else group1 += input[p.id].qty;
+  });
+  if (!any) { showToast('⚠ 在庫か注文の数を入れてください'); return; }
+  var date = f.date;
+  showConfirmMobile(floorLabel(floor) + '　' + pastDateLabel(date) + ' の記録を保存しますか？'
+    + '\n\n注文：パッド・テープ計 ' + group1 + '箱\n　　　リハパン・吸水シート計 ' + group2 + '箱'
+    + (blanks.length ? '\n\n在庫が空欄の商品は「0」で記録します：\n' + blanks.join('・') : '')
+    + (pastRecordOf(floor, date) ? '\n\n※ この日の記録を上書きします' : ''),
+    function() { savePastRecord(floor, date, input); }, null, '保存する', 'いいえ');
+}
+
+function savePastRecord(floor, date, input) {
+  var anyOrder = products.some(function(p) { return input[p.id].qty > 0; });
+  var byDate = function(a, b) { return a.date < b.date ? -1 : 1; };
+
+  // 注文履歴（階ごとに新しい12件。注文がすべて0の日は載せない）
+  var hist = loadHistory();
+  var mine = hist.filter(function(h) { return h.floor === floor && h.date !== date; });
+  if (anyOrder) {
+    var orders = {}, items = [];
+    products.forEach(function(p) {
+      orders[p.id] = { qty: input[p.id].qty };
+      items.push({ id: p.id, name: p.short || p.name, qty: input[p.id].qty });
+    });
+    mine.push({ date: date, week: date.replace(/\/0(\d)/g, '/$1'), floor: floor, orders: orders, items: items });
+  }
+  mine = mine.sort(byDate).slice(-MAX_HISTORY);
+  saveHistory(hist.filter(function(h) { return h.floor !== floor; }).concat(mine).sort(byDate));
+
+  // 長期ログ（実測消費・グラフ用）。単価はその日の記録を優先し、なければ今の単価
+  var log = readFloorLog('diaper_graph_log_', floor);
+  var old = log.find(function(g) { return g.date === date; });
+  var entry = { date: date, data: {} };
+  products.forEach(function(p) {
+    var prev = old && old.data && old.data[p.id], v = input[p.id];
+    entry.data[p.id] = { s: v.boxes * p.perBox + v.bags * p.perBag, o: v.qty, u: prev && prev.u != null ? prev.u : getUnitPrice(p.id) };
+  });
+  log = log.filter(function(g) { return g.date !== date; }).concat([entry]).sort(byDate).slice(-60);
+  lsSet('diaper_graph_log_' + floor, JSON.stringify(log));
+
+  // 日曜予想の履歴（新しい順に4件）
+  var rec = { date: date, floor: floor, items: pastSundayItems(floor, input), stocks: {} };
+  products.forEach(function(p) { rec.stocks[p.id] = { boxes: input[p.id].boxes, bags: input[p.id].bags }; });
+  var sun = readFloorLog('diaper_sun_hist_', floor).filter(function(r) { return r.date !== date; }).concat([rec])
+    .sort(byDate).reverse().slice(0, 4);
+  lsSet('diaper_sun_hist_' + floor, JSON.stringify(sun));
+  if (sun[0].date === date) lsSet('diaper_sun_record_' + floor, JSON.stringify(rec));
+
+  _pastForm[floor] = { date: '', vals: {} };
+  renderPastMobile();
+  renderHistory();
+  products.forEach(function(p) { updateCard(p.id); updatePrevBadge(p.id); });
+  refreshOpenPanels();
+  var hidden = anyOrder && !mine.some(function(h) { return h.date === date; });
+  showToast('✅ ' + floorLabel(floor) + '　' + pastDateLabel(date) + ' の記録を保存しました'
+    + (hidden ? '（古い日のため履歴の表には出ません。グラフと実測消費に入ります）' : ''));
+}
+
+// その日の在庫と注文から日曜予想を計算する。過去の使用量は残っていないため、今の使用量を使う。
+// calcSundayStock は state を読むので、入力中の値を一時的に差し替えて必ず戻す
+function pastSundayItems(floor, input) {
+  var cur = state[floor], backup = {}, holiday = isHolidayMode, prevFloor = currentFloor, items = {};
+  products.forEach(function(p) { backup[p.id] = cur[p.id]; });
+  try {
+    currentFloor = floor;
+    isHolidayMode = false;
+    products.forEach(function(p) {
+      var v = input[p.id];
+      cur[p.id] = Object.assign({}, backup[p.id], { stockBoxes: v.boxes, stockBags: v.bags, orderQty: v.qty });
+      items[p.id] = Math.round(calcSundayStock(p));
+    });
+  } finally {
+    products.forEach(function(p) { cur[p.id] = backup[p.id]; });
+    isHolidayMode = holiday;
+    currentFloor = prevFloor;
+  }
+  return items;
 }
 
 // --- 注文サイクル設定パネル ---
@@ -3411,13 +3611,13 @@ function applyModeUI() {
   const btn = document.getElementById('mode-btn');
   const banner = document.getElementById('mode-banner');
   const staffLabel = document.getElementById('staff-label');
-  const panelIds = ['sun-hist-mobile', 'gap-mobile', 'usage-mobile', 'schedule-mobile', 'graph-mobile', 'money-graph-mobile'];
+  const panelIds = ['past-mobile', 'sun-hist-mobile', 'gap-mobile', 'usage-mobile', 'schedule-mobile', 'graph-mobile', 'money-graph-mobile'];
 
   adminEls.forEach(function(el) {
     if (isAdminMode) {
       // daily-colはweeklyFixed=trueのものは非表示のまま
       if (el.id && el.id.startsWith('daily-col-') && el.dataset.weekly === 'true') return;
-      if (el.id === 'sun-hist-header' || el.id === 'gap-header' || el.id === 'usage-header' || el.id === 'schedule-header' || el.id === 'graph-header' || el.id === 'money-graph-header') return;  // 個別に制御
+      if (el.id === 'past-header' || el.id === 'sun-hist-header' || el.id === 'gap-header' || el.id === 'usage-header' || el.id === 'schedule-header' || el.id === 'graph-header' || el.id === 'money-graph-header') return;  // 個別に制御
       if (panelIds.indexOf(el.id) !== -1) return;  // パネル本体は開閉状態を保つ
       if (el.classList.contains('save-bar')) el.style.display = 'flex';
       else if (el.tagName === 'BUTTON') el.style.display = 'inline-block';
@@ -3434,7 +3634,7 @@ function applyModeUI() {
     if (staffLabel) staffLabel.textContent = '⚙️ 管理者';
     showWeeklyInputs(true);
     // パネルのヘッダーを表示（パネル本体の開閉は触らない）
-    ['sun-hist-header', 'gap-header', 'usage-header', 'schedule-header', 'graph-header', 'money-graph-header'].forEach(function(id) {
+    ['past-header', 'sun-hist-header', 'gap-header', 'usage-header', 'schedule-header', 'graph-header', 'money-graph-header'].forEach(function(id) {
       var h = document.getElementById(id);
       if (h) h.style.display = 'flex';
     });
@@ -3463,7 +3663,7 @@ function toggleMode() {
     var fnEl = document.getElementById('facility-name');
     if (fnEl) fnEl.value = localStorage.getItem('facility_name') || '';
     // 各パネルを閉じた状態にリセット（切替時のみ。applyModeUI は開閉を触らない）
-    [['sun-hist-mobile', 'sun-hist-toggle-icon'], ['gap-mobile', 'gap-toggle-icon'], ['usage-mobile', 'usage-toggle-icon'],
+    [['past-mobile', 'past-toggle-icon'], ['sun-hist-mobile', 'sun-hist-toggle-icon'], ['gap-mobile', 'gap-toggle-icon'], ['usage-mobile', 'usage-toggle-icon'],
      ['schedule-mobile', 'schedule-toggle-icon'], ['graph-mobile', 'graph-toggle-icon'], ['money-graph-mobile', 'money-graph-toggle-icon']].forEach(function(pr) {
       var pn = document.getElementById(pr[0]);
       var ic = document.getElementById(pr[1]);
