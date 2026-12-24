@@ -1841,7 +1841,7 @@ function savedTodayInput() {
     rec = JSON.parse(localStorage.getItem('diaper_sun_hist_' + currentFloor) || '[]')
       .find(function(h) { return h.date === today; });
   } catch(e) {}
-  if (!rec || !rec.stocks) return null;
+  if (!rec || !rec.stocks || products.some(function(p) { return !rec.stocks[p.id]; })) return null;
   const input = {};
   products.forEach(function(p) {
     const st = rec.stocks[p.id] || {};
@@ -2513,7 +2513,8 @@ function renderUsageMobile() {
 // --- アプリを使わなかった日の記録（管理者のみ） ---
 // 紙だけで注文した日の注文数と在庫を、あとから日付を指定して記録する。
 // 保存前の入力は階ごとにここへ持つ（注文入力の state には触らない）
-var _pastForm = { '2F': { date: '', vals: {} }, '3F': { date: '', vals: {} } };
+// noStock：在庫が空欄の商品を 0 ではなく「記録なし」（null）として残す
+var _pastForm = { '2F': { date: '', vals: {}, noStock: false }, '3F': { date: '', vals: {}, noStock: false } };
 
 function togglePastMobile() {
   var panel = document.getElementById('past-mobile');
@@ -2533,6 +2534,10 @@ function pastProducts() {
 
 function readFloorLog(prefix, floor) {
   try { return JSON.parse(localStorage.getItem(prefix + floor) || '[]'); } catch(e) { return []; }
+}
+
+function readSunRecordDate(floor) {
+  try { return JSON.parse(localStorage.getItem('diaper_sun_record_' + floor) || 'null').date; } catch(e) { return null; }
 }
 
 // その日の既存の記録を入力欄の形にする。なければ null
@@ -2565,8 +2570,10 @@ function onPastDate(iso) {
   f.date = iso ? iso.replace(/-/g, '/') : '';
   var rec = f.date ? pastRecordOf(currentFloor, f.date) : null;
   // 既存の日を選んだらその数字を出す。既存の日から新しい日へ移ったら空に戻す
-  if (rec) f.vals = rec;
-  else if (f.loaded) f.vals = {};
+  if (rec) {
+    f.vals = rec;
+    f.noStock = products.some(function(p) { return rec[p.id].boxes === '' && rec[p.id].bags === ''; });
+  } else if (f.loaded) { f.vals = {}; f.noStock = false; }
   f.loaded = !!rec;
   renderPastMobile();
 }
@@ -2591,6 +2598,9 @@ function renderPastMobile() {
     + ' style="font-size:16px;padding:8px;font-family:inherit;border:1.5px solid #a5c8a5;border-radius:8px;background:#fff;color:#1a1a1a">'
     + (f.date ? '<b style="font-size:15px">' + pastDateLabel(f.date) + '</b>' : '') + '</div>';
   if (f.loaded) html += '<div style="font-size:13px;font-weight:700;color:var(--order);margin-bottom:8px">この日の記録があります。保存すると上書きします。</div>';
+  html += '<label style="display:flex;align-items:flex-start;gap:10px;padding:10px;margin-bottom:10px;background:#f4f8f4;border:1.5px solid #a5c8a5;border-radius:8px;cursor:pointer">'
+    + '<input type="checkbox" id="past-nostock"' + (f.noStock ? ' checked' : '') + ' onchange="_pastForm[currentFloor].noStock=this.checked" style="width:24px;height:24px;flex-shrink:0;margin:0">'
+    + '<span><b style="font-size:15px">在庫は記録していない</b><br><span style="font-size:12px;color:var(--ink-3);line-height:1.6">空欄の在庫を「0」ではなく「記録なし」で残します。分かる商品だけ入れても大丈夫です。</span></span></label>';
   html += '<table style="border-collapse:collapse;width:100%;font-size:14px;table-layout:fixed"><colgroup><col style="width:31%"><col><col><col></colgroup>'
     + '<tr style="background:#f0f0f0"><th style="padding:6px;text-align:left">商品</th><th style="padding:6px 2px">在庫<br>箱</th><th style="padding:6px 2px">在庫<br>袋</th><th style="padding:6px 2px;color:var(--order)">注文<br>箱</th></tr>';
   var lastCat = null;
@@ -2619,19 +2629,22 @@ function confirmPastRecord() {
   var min = new Date(today); min.setFullYear(min.getFullYear() - 1);
   if (f.date > getTodayStr().replace(/-/g, '/')) { showToast('⚠ 未来の日は記録できません'); return; }
   if (d <= min) { showToast('⚠ 1年より前の日は記録できません'); return; }
-  var any = false, group1 = 0, group2 = 0, blanks = [], input = {};
+  var any = false, group1 = 0, group2 = 0, blanks = [], input = {}, noStock = f.noStock;
   pastProducts().forEach(function(p) {
     var v = f.vals[p.id] || { boxes: '', bags: '', qty: '' };
     if (v.boxes !== '' || v.bags !== '' || v.qty !== '') any = true;
-    if (v.boxes === '' && v.bags === '') blanks.push(p.short || p.name);
-    input[p.id] = { boxes: v.boxes || 0, bags: v.bags || 0, qty: v.qty || 0 };
+    var blank = v.boxes === '' && v.bags === '';
+    if (blank) blanks.push(p.short || p.name);
+    input[p.id] = { boxes: v.boxes || 0, bags: v.bags || 0, qty: v.qty || 0, unknown: blank && noStock };
     if (p.cat === 'pants') group2 += input[p.id].qty; else group1 += input[p.id].qty;
   });
   if (!any) { showToast('⚠ 在庫か注文の数を入れてください'); return; }
   var date = f.date;
   showConfirmMobile(floorLabel(floor) + '　' + pastDateLabel(date) + ' の記録を保存しますか？'
     + '\n\n注文：パッド・テープ計 ' + group1 + '箱\n　　　リハパン・吸水シート計 ' + group2 + '箱'
-    + (blanks.length ? '\n\n在庫が空欄の商品は「0」で記録します：\n' + blanks.join('・') : '')
+    + (!blanks.length ? ''
+      : noStock && blanks.length === products.length ? '\n\n在庫：記録なし（注文数だけ残します）'
+      : '\n\n在庫が空欄の商品は「' + (noStock ? '記録なし' : '0') + '」にします：\n' + blanks.join('・'))
     + (pastRecordOf(floor, date) ? '\n\n※ この日の記録を上書きします' : ''),
     function() { savePastRecord(floor, date, input); }, null, '保存する', 'いいえ');
 }
@@ -2660,20 +2673,26 @@ function savePastRecord(floor, date, input) {
   var entry = { date: date, data: {} };
   products.forEach(function(p) {
     var prev = old && old.data && old.data[p.id], v = input[p.id];
-    entry.data[p.id] = { s: v.boxes * p.perBox + v.bags * p.perBag, o: v.qty, u: prev && prev.u != null ? prev.u : getUnitPrice(p.id) };
+    entry.data[p.id] = { s: v.unknown ? null : v.boxes * p.perBox + v.bags * p.perBag, o: v.qty, u: prev && prev.u != null ? prev.u : getUnitPrice(p.id) };
   });
   log = log.filter(function(g) { return g.date !== date; }).concat([entry]).sort(byDate).slice(-60);
   lsSet('diaper_graph_log_' + floor, JSON.stringify(log));
 
   // 日曜予想の履歴（新しい順に4件）
   var rec = { date: date, floor: floor, items: pastSundayItems(floor, input), stocks: {} };
-  products.forEach(function(p) { rec.stocks[p.id] = { boxes: input[p.id].boxes, bags: input[p.id].bags }; });
-  var sun = readFloorLog('diaper_sun_hist_', floor).filter(function(r) { return r.date !== date; }).concat([rec])
+  // 在庫が「記録なし」の商品は予想も出せないので載せない。全商品がそうなら、この日の記録自体を置かない
+  products.forEach(function(p) {
+    if (input[p.id].unknown) delete rec.items[p.id];
+    else rec.stocks[p.id] = { boxes: input[p.id].boxes, bags: input[p.id].bags };
+  });
+  var hasStock = Object.keys(rec.stocks).length > 0;
+  var sun = readFloorLog('diaper_sun_hist_', floor).filter(function(r) { return r.date !== date; }).concat(hasStock ? [rec] : [])
     .sort(byDate).reverse().slice(0, 4);
   lsSet('diaper_sun_hist_' + floor, JSON.stringify(sun));
-  if (sun[0].date === date) lsSet('diaper_sun_record_' + floor, JSON.stringify(rec));
+  if (sun.length && sun[0].date === date) lsSet('diaper_sun_record_' + floor, JSON.stringify(rec));
+  else if (!hasStock && readSunRecordDate(floor) === date) lsRemove('diaper_sun_record_' + floor);
 
-  _pastForm[floor] = { date: '', vals: {} };
+  _pastForm[floor] = { date: '', vals: {}, noStock: false };
   renderPastMobile();
   renderHistory();
   products.forEach(function(p) { updateCard(p.id); updatePrevBadge(p.id); });
@@ -3167,7 +3186,7 @@ function renderGapMobile() {
     if (p.special) return;
     var predicted = lastWeek.items && lastWeek.items[p.id] != null ? (parseInt(lastWeek.items[p.id]) || 0) : null;
     var actualRaw = thisWeek.stocks && thisWeek.stocks[p.id];
-    if (predicted == null && !actualRaw) return;
+    if (predicted == null || !actualRaw) return;   // どちらかの記録がない商品は比較しない
     var actual = actualRaw ? ((parseInt(actualRaw.boxes)||0)*p.perBox + (parseInt(actualRaw.bags)||0)*(p.perBag||1)) : 0;
     predicted = predicted || 0;
     anyRow = true;
