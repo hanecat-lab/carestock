@@ -647,6 +647,11 @@
     <div class="history-toggle" id="past-toggle-icon">▼ 開く</div>
   </div>
   <div id="past-mobile" class="admin-only" style="display:none;margin-top:4px"></div>
+  <div class="history-header admin-only" onclick="toggleTransferMobile()" id="transfer-header" style="margin-top:4px;display:none">
+    <div class="history-header-title">🔁 階のあいだで移した在庫</div>
+    <div class="history-toggle" id="transfer-toggle-icon">▼ 開く</div>
+  </div>
+  <div id="transfer-mobile" class="admin-only" style="display:none;margin-top:4px"></div>
   <div class="history-header admin-only" onclick="toggleSunHistMobile()" id="sun-hist-header" style="margin-top:4px;display:none">
     <div class="history-header-title">📅 来週日曜在庫予想 履歴</div>
     <div class="history-toggle" id="sun-hist-toggle-icon">▼ 開く</div>
@@ -826,6 +831,7 @@ function fbInitLoad(db) {
       _fbReady = true;
       var lsKeys = [
         'diaper_history', 'diaper_rooms', 'diaper_weekly_fixed', 'diaper_safety_boxes', 'diaper_safety_boxes_2F', 'diaper_safety_boxes_3F', 'diaper_order_schedule',
+        'diaper_transfers',
         'diaper_unit_price', 'diaper_spare_stock_2F', 'diaper_spare_stock_3F',
         'diaper_usage_factor_2F', 'diaper_usage_factor_3F',
         'diaper_daily_2F', 'diaper_daily_3F',
@@ -1083,7 +1089,8 @@ function showToast(msg) {
 // 開いているパネルだけを再描画する
 function refreshOpenPanels() {
   [['sun-hist-mobile', renderSunHistMobile], ['gap-mobile', renderGapMobile], ['usage-mobile', renderUsageMobile],
-   ['graph-mobile', renderGraphMobile], ['money-graph-mobile', renderMoneyGraphMobile]].forEach(function(x) {
+   ['graph-mobile', renderGraphMobile], ['money-graph-mobile', renderMoneyGraphMobile],
+   ['transfer-mobile', renderTransferList]].forEach(function(x) {
     var el = document.getElementById(x[0]);
     if (el && el.style.display !== 'none') x[1]();
   });
@@ -1392,12 +1399,14 @@ function updateCard(pid) {
           prevOrderBoxes += parseInt(h.orders[p.id].qty != null ? h.orders[p.id].qty : h.orders[p.id]) || 0;
         });
       } catch(e2) {}
-      const actualUsed = prevStock + prevOrderBoxes * p.perBox - totalStock(p);
+      // 別の階からもらった分は使った量に足し、渡した分は引く
+      const moved = transferNet(currentFloor, p, lastRec.date, getTodayStr().replace(/-/g, '/'));
+      const actualUsed = prevStock + prevOrderBoxes * p.perBox + moved - totalStock(p);
       // 実消費は前回記録からの実日数なので、予想側も同じ日数分で比較
       const predictedUsed = p.weeklyFixed === null ? s.dailyUse * gapDays : Math.round(weeklyNeed(p) / orderSpanWeeks() * gapDays / 7);
       const gap = actualUsed - predictedUsed;
       gapRow.style.display = isAdminMode ? 'block' : 'none';
-      gapEl.textContent = (gap > 0 ? '+' : '') + gap + '枚（予想' + predictedUsed + '枚 実際' + actualUsed + '枚）';
+      gapEl.textContent = (gap > 0 ? '+' : '') + gap + '枚（予想' + predictedUsed + '枚 実際' + actualUsed + '枚）' + (moved ? ' ' + transferNote(moved, p) : '');
       gapEl.style.color = gap === 0 ? 'var(--ink-3)' : (gap > 0 ? 'var(--danger)' : '#2a7a2a');
       gapEl.style.fontWeight = '700';
     }
@@ -2239,6 +2248,8 @@ function renderThuCheck() {
     if (!el) return;
     if (!isDeliveryDay || !rec || rec.items[p.id] === undefined) { el.innerHTML = ''; return; }
     var exp = rec.items[p.id];
+    var moved = rec.date ? transferNet(currentFloor, p, rec.date, todayIso.replace(/-/g, '/')) : 0;
+    if (moved) exp = Math.max(0, exp + moved);
     var dispStr = formatBoxBag(exp, p).str;
     el.innerHTML = '<div style="text-align:right;font-size:13px;color:var(--info);margin-top:3px;font-weight:700">🚚 納品日チェック：予想 ' + dispStr + '</div>';
   });
@@ -2481,7 +2492,9 @@ function realUsageStats(pid, weeksN) {
   // --- 期間集計方式：総消費 = 最初の在庫 − 最後の在庫 + 総納品（起点〜終点に届いた分のみ）---
   // （途中の在庫の数え漏れは最初/最後しか使わないので相殺される。注文不明(null)は0扱い）
   var totalDelivered = deliveredIn(start, lastIdx).sum;
-  var totalConsumed = data[0].s - data[data.length-1].s + totalDelivered;
+  // 別の階からもらった分（＋）・渡した分（−）も出入りとして数える
+  var moved = transferNet(currentFloor, p, data[0].date, data[data.length-1].date);
+  var totalConsumed = data[0].s - data[data.length-1].s + totalDelivered + moved;
   // 実日数ベースの週数
   var totalDays = dateDiffDays(data[0].date, data[data.length-1].date);
   var weeks = totalDays > 0 ? totalDays / 7 : (data.length - 1);
@@ -2497,7 +2510,7 @@ function realUsageStats(pid, weeksN) {
     if (d <= 0) continue;
     var dv = deliveredIn(j, j + 1);
     if (dv.unknown) continue;
-    var perWeek = (a.s + dv.sum - b.s) * 7 / d;
+    var perWeek = (a.s + dv.sum + transferNet(currentFloor, p, a.date, b.date) - b.s) * 7 / d;
     if (perWeek < 0) continue;
     weekly.push(perWeek);
   }
@@ -2511,7 +2524,8 @@ function realUsageStats(pid, weeksN) {
     // --- 診断用（算出ロジックは変えず、内部の値を返すだけ）---
     total: Math.round(totalConsumed),                        // 期間の総消費（枚）
     delta: data[data.length-1].s - data[0].s,                // 在庫の増減（＋なら積み上がり）
-    delivered: totalDelivered                                // 期間中の総納品（枚）
+    delivered: totalDelivered,                               // 期間中の総納品（枚）
+    moved: moved                                             // 期間中に別の階と移した差し引き（枚）
   };
 }
 
@@ -2537,7 +2551,7 @@ function renderUsageMobile() {
     // 連休モード中も「1週あたり」で比較（パッドのweeklyNeedはN週分にスケールするため）
     var planned = Math.round(p.weeklyFixed === null ? state[currentFloor][p.id].dailyUse * DAYS_WEEK_NORMAL : weeklyNeed(p));
     html += '<tr style="border-top:1px solid #e0e0e0">';
-    html += '<td style="padding:4px 6px;font-weight:700">' + (p.short || p.name) + '</td>';
+    html += '<td style="padding:4px 6px;font-weight:700">' + (p.short || p.name) + (st ? transferNoteHtml(st.moved, p) : '') + '</td>';
     if (!st) {
       html += '<td colspan="5" style="padding:4px 6px;text-align:right;color:var(--ink-3)">データ不足</td></tr>';
       return;
@@ -2864,6 +2878,206 @@ function pastSundayItems(floor, input) {
     currentFloor = prevFloor;
   }
   return items;
+}
+
+// --- 階のあいだで移した在庫（管理者のみ） ---
+// 保存済みの在庫・注文は書き換えず、計算するときに transferNet で足し引きする。
+// 1件：{id, date:'YYYY/MM/DD', from, to, pid, boxes, bags, after, memo}
+const TRANSFER_KEY = 'diaper_transfers';
+var _transferTo = '';
+
+function loadTransfers() {
+  try {
+    var list = JSON.parse(localStorage.getItem(TRANSFER_KEY) || '[]');
+    return Array.isArray(list) ? list.filter(function(t) { return t && t.date; }) : [];
+  } catch(e) { return []; }
+}
+
+function transferPieces(t, p) {
+  return (parseInt(t.boxes) || 0) * p.perBox + (parseInt(t.bags) || 0) * p.perBag;
+}
+
+// from の日に在庫を数えたあと〜 to の日に在庫を数えるまでに、その階へ入った枚数（出た分はマイナス）。
+// 同じ日の移動は「数える前」ならその日の在庫に反映済み、「数えたあと」（after）なら次の期間に入る
+function transferNet(floor, p, from, to) {
+  return loadTransfers().reduce(function(sum, t) {
+    if (t.pid !== p.id || (t.from !== floor && t.to !== floor)) return sum;
+    var afterFrom = t.date > from || (t.date === from && !!t.after);
+    var beforeTo = t.date < to || (t.date === to && !t.after);
+    if (!afterFrom || !beforeTo) return sum;
+    return sum + (t.to === floor ? 1 : -1) * transferPieces(t, p);
+  }, 0);
+}
+
+function transferNote(net, p) {
+  return '🔁 ' + (net > 0 ? '+' : '−') + formatBoxBag(net, p).str;
+}
+function transferNoteHtml(net, p) {
+  return net ? '<div style="font-size:10px;font-weight:700;color:var(--info);white-space:nowrap">' + transferNote(net, p) + '</div>' : '';
+}
+
+function transferProductName(p) {
+  return (p.special || p.cat === 'pad' ? '' : p.cat === 'tape' ? 'テープ止め ' : 'リハパン ') + (p.short || p.name);
+}
+
+function escTransferMemo(s) {
+  return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function transferAmount(t) {
+  return (t.boxes ? t.boxes + '箱' : '') + (t.bags ? t.bags + '袋' : '');
+}
+
+function toggleTransferMobile() {
+  var panel = document.getElementById('transfer-mobile');
+  var icon = document.getElementById('transfer-toggle-icon');
+  var isOpen = panel.style.display !== 'none';
+  panel.style.display = isOpen ? 'none' : 'block';
+  icon.textContent = isOpen ? '▼ 開く' : '▲ 閉じる';
+  if (!isOpen) renderTransferMobile();
+}
+
+// 1年前の翌日。これより古い移動は計算に使われないため、記録できず保存時にも外す
+function transferMinDate() {
+  var d = new Date(); d.setFullYear(d.getFullYear() - 1); d.setDate(d.getDate() + 1);
+  return d.getFullYear() + '/' + ('0'+(d.getMonth()+1)).slice(-2) + '/' + ('0'+d.getDate()).slice(-2);
+}
+
+function renderTransferMobile() {
+  var panel = document.getElementById('transfer-mobile');
+  var field = 'font-size:16px;padding:8px;font-family:inherit;border:1.5px solid #a5c8a5;border-radius:8px;background:#fff;color:#1a1a1a;box-sizing:border-box;';
+  var label = 'display:block;font-size:14px;font-weight:700;margin:12px 0 4px';
+  var num = function(id, unit, bg) {
+    return '<label style="display:flex;align-items:center;gap:6px;flex:1;font-size:16px;font-weight:700"><input type="number" inputmode="numeric" min="0" id="' + id + '"'
+      + ' style="width:100%;min-width:0;height:48px;font-size:20px!important;font-weight:700;text-align:center;font-family:inherit;border:1.5px solid #ccc;border-radius:8px;background:' + bg + ';color:#1a1a1a;box-sizing:border-box;padding:0">' + unit + '</label>';
+  };
+  var opts = '<option value="">選んでください</option>';
+  pastProducts().forEach(function(p) { opts += '<option value="' + p.id + '">' + transferProductName(p) + '</option>'; });
+  _transferTo = '';
+  panel.innerHTML = '<div style="padding:10px;background:#fff;border:1px solid #cfe3cf;border-radius:12px">'
+    + '<div style="font-size:12px;color:var(--ink-3);line-height:1.6">足りなくなって別の階から持ってきたときに記録します。両方の階の実測消費と、予想とのズレに反映されます。返したときは、逆向きにもう1件記録してください。</div>'
+    + '<label for="transfer-date" style="' + label + '">移した日</label>'
+    + '<input type="date" id="transfer-date" value="' + getTodayStr() + '" min="' + transferMinDate().replace(/\//g, '-') + '" max="' + getTodayStr() + '" style="' + field + '">'
+    + '<div style="' + label + '">どちらへ</div>'
+    + '<div style="display:flex;gap:8px">'
+    + ['2F', '3F'].map(function(to) {
+        return '<button type="button" id="transfer-to-' + to + '" onclick="setTransferTo(\'' + to + '\')" style="flex:1;padding:14px 4px;border-radius:12px;font-size:17px;font-weight:800;font-family:inherit;cursor:pointer"></button>';
+      }).join('') + '</div>'
+    + '<label for="transfer-pid" style="' + label + '">商品</label>'
+    + '<select id="transfer-pid" style="' + field + 'width:100%;height:48px">' + opts + '</select>'
+    + '<div style="' + label + '">数</div>'
+    + '<div style="display:flex;gap:12px">' + num('transfer-boxes', '箱', '#fffde7') + num('transfer-bags', '袋', '#eef2ff') + '</div>'
+    + '<label for="transfer-memo" style="' + label + '">メモ（なくてもよい）</label>'
+    + '<input type="text" id="transfer-memo" maxlength="40" placeholder="例：汚染が多かった" style="' + field + 'width:100%">'
+    + '<label style="display:flex;align-items:flex-start;gap:10px;padding:10px;margin-top:12px;background:#f4f8f4;border:1.5px solid #a5c8a5;border-radius:8px;cursor:pointer">'
+    + '<input type="checkbox" id="transfer-after" style="width:24px;height:24px;flex-shrink:0;margin:0">'
+    + '<span><b style="font-size:15px">この日の在庫を数えたあとに移した</b><br><span style="font-size:12px;color:var(--ink-3);line-height:1.6">注文日（在庫を数えた日）と同じ日に移したときだけ関係します。</span></span></label>'
+    + '<button id="transfer-save-btn" onclick="confirmTransfer()" style="width:100%;margin-top:12px;padding:14px;border:2px solid var(--order);border-radius:12px;background:var(--order);color:#fff;font-size:17px;font-weight:800;cursor:pointer;font-family:inherit">記録する</button>'
+    + '<div id="transfer-list"></div></div>';
+  setTransferTo('');
+  renderTransferList();
+}
+
+function setTransferTo(to) {
+  _transferTo = to;
+  ['2F', '3F'].forEach(function(f) {
+    var btn = document.getElementById('transfer-to-' + f), on = f === to;
+    btn.textContent = floorLabel(f === '2F' ? '3F' : '2F') + ' → ' + floorLabel(f);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.style.background = on ? '#1a4a3a' : '#fff';
+    btn.style.color = on ? '#fff' : '#1a4a3a';
+    btn.style.border = '2px solid ' + (on ? '#1a4a3a' : '#a5c8a5');
+  });
+}
+
+// 一覧と合計だけを描き直す（入力途中の欄には触らない）
+function renderTransferList() {
+  var box = document.getElementById('transfer-list');
+  if (!box) return;
+  var find = function(pid) { return products.find(function(p) { return p.id === pid; }); };
+  // 同じ日は、あとから記録したものを上に出す
+  var list = loadTransfers().filter(function(t) { return find(t.pid); }).reverse()
+    .sort(function(a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
+  if (!list.length) {
+    box.innerHTML = '<div style="margin-top:14px;font-size:13px;color:var(--ink-3)">まだ記録がありません</div>';
+    return;
+  }
+  var way = function(t) { return floorLabel(t.from) + ' → ' + floorLabel(t.to); };
+  var d = new Date(); d.setMonth(d.getMonth() - 3);
+  var since = d.getFullYear() + '/' + ('0'+(d.getMonth()+1)).slice(-2) + '/' + ('0'+d.getDate()).slice(-2);
+  var sums = {};
+  list.forEach(function(t) {
+    if (t.date < since) return;
+    var k = t.pid + '_' + t.to, p = find(t.pid);
+    if (!sums[k]) sums[k] = { p: p, way: way(t), pieces: 0, n: 0 };
+    sums[k].pieces += transferPieces(t, p);
+    sums[k].n++;
+  });
+  var rows = Object.keys(sums).map(function(k) { return sums[k]; }).sort(function(a, b) { return b.n - a.n; });
+  var title = '<div style="margin:16px 0 4px;font-size:14px;font-weight:800;color:#1a4a3a">';
+  var html = '';
+  if (rows.length) {
+    html += title + '直近3か月の合計</div>';
+    rows.forEach(function(r) {
+      html += '<div class="transfer-sum" style="display:flex;justify-content:space-between;gap:8px;padding:6px 2px;border-bottom:1px solid #eee;font-size:14px"><span><b>' + transferProductName(r.p) + '</b>　' + r.way + '</span>'
+        + '<span style="white-space:nowrap"><b>' + formatBoxBag(r.pieces, r.p).str + '</b>（' + r.n + '回）</span></div>';
+    });
+  }
+  html += title + '記録</div>';
+  list.forEach(function(t) {
+    html += '<div class="transfer-row" style="display:flex;align-items:center;gap:8px;padding:6px 2px;border-bottom:1px solid #eee;font-size:14px"><div style="flex:1;min-width:0;line-height:1.6;overflow-wrap:anywhere">'
+      + pastDateLabel(t.date) + '　' + way(t) + '<br><b>' + transferProductName(find(t.pid)) + ' ' + transferAmount(t) + '</b>'
+      + (t.after ? '<span style="font-size:12px;color:var(--ink-3)">　数えたあと</span>' : '')
+      + (t.memo ? '<br><span style="font-size:12px;color:var(--ink-3)">' + escTransferMemo(t.memo) + '</span>' : '')
+      + '</div><button class="transfer-del" data-id="' + escTransferMemo(t.id) + '" aria-label="この記録を消す" style="width:44px;height:44px;flex-shrink:0;font-size:16px;border:1px solid #e0b0b0;border-radius:8px;background:#fff5f5;color:var(--danger);font-family:inherit;cursor:pointer">🗑</button></div>';
+  });
+  box.innerHTML = html;
+  box.querySelectorAll('.transfer-del').forEach(function(btn) {
+    btn.onclick = function() {
+      var id = this.dataset.id;
+      var t = loadTransfers().find(function(x) { return String(x.id) === id; });
+      if (!t) { renderTransferList(); return; }
+      showConfirmMobile('この記録を消しますか？\n\n' + pastDateLabel(t.date) + '　' + way(t) + '\n' + transferProductName(find(t.pid)) + ' ' + transferAmount(t), function() {
+        saveTransfers(loadTransfers().filter(function(x) { return String(x.id) !== id; }));
+        showToast('🗑 記録を消しました');
+      }, null, '消す', 'いいえ');
+    };
+  });
+}
+
+function saveTransfers(list) {
+  var min = transferMinDate();
+  lsSet(TRANSFER_KEY, JSON.stringify(list.filter(function(t) { return t.date >= min; })));
+  products.forEach(function(p) { updateCard(p.id); });
+  renderThuCheck();
+  refreshOpenPanels();
+}
+
+function confirmTransfer() {
+  var val = function(id) { return document.getElementById(id).value; };
+  var date = val('transfer-date').replace(/-/g, '/');
+  var pid = parseInt(val('transfer-pid')) || 0;
+  var boxes = Math.max(0, parseInt(val('transfer-boxes')) || 0);
+  var bags = Math.max(0, parseInt(val('transfer-bags')) || 0);
+  var to = _transferTo;
+  if (!date) { showToast('⚠ 移した日を選んでください'); return; }
+  if (date > getTodayStr().replace(/-/g, '/')) { showToast('⚠ 未来の日は記録できません'); return; }
+  if (date < transferMinDate()) { showToast('⚠ 1年より前の日は記録できません'); return; }
+  if (!to) { showToast('⚠ どちらの階へ移したか選んでください'); return; }
+  var p = products.find(function(x) { return x.id === pid; });
+  if (!p) { showToast('⚠ 商品を選んでください'); return; }
+  if (!boxes && !bags) { showToast('⚠ 移した数を入れてください'); return; }
+  var rec = {
+    id: Date.now() + '-' + Math.floor(Math.random() * 1e6),
+    date: date, from: to === '2F' ? '3F' : '2F', to: to, pid: pid, boxes: boxes, bags: bags,
+    after: document.getElementById('transfer-after').checked, memo: val('transfer-memo').trim()
+  };
+  showConfirmMobile('この内容で記録しますか？\n\n' + pastDateLabel(date) + '　' + floorLabel(rec.from) + ' → ' + floorLabel(to)
+    + '\n' + transferProductName(p) + ' ' + transferAmount(rec) + (rec.after ? '\n（在庫を数えたあとに移した）' : ''), function() {
+    saveTransfers(loadTransfers().concat([rec]));
+    renderTransferMobile();
+    showToast('✅ 記録しました');
+  }, null, '記録する', 'いいえ');
 }
 
 // --- 注文サイクル設定パネル ---
@@ -3335,14 +3549,15 @@ function renderGapMobile() {
     var actualRaw = thisWeek.stocks && thisWeek.stocks[p.id];
     if (predicted == null || !actualRaw) return;   // どちらかの記録がない商品は比較しない
     var actual = actualRaw ? ((parseInt(actualRaw.boxes)||0)*p.perBox + (parseInt(actualRaw.bags)||0)*(p.perBag||1)) : 0;
-    predicted = predicted || 0;
+    var moved = transferNet(currentFloor, p, lastWeek.date, thisWeek.date);
+    predicted = (predicted || 0) + moved;
     anyRow = true;
     var gap = actual - predicted;
     var gapColor = gap === 0 ? '#888' : (gap > 0 ? '#1565c0' : '#e65100');
     var sign = gap > 0 ? '+' : '-';
     var gapDisp = gap === 0 ? '±0' : sign + formatBoxBag(gap, p).str;
     html += '<tr style="border-top:1px solid #e0e0e0">';
-    html += '<td style="padding:4px 6px;font-weight:700">' + (p.short || p.name) + '</td>';
+    html += '<td style="padding:4px 6px;font-weight:700">' + (p.short || p.name) + transferNoteHtml(moved, p) + '</td>';
     html += '<td style="padding:4px 6px;text-align:right">' + predicted + '枚</td>';
     html += '<td style="padding:4px 6px;text-align:right">' + actual + '枚</td>';
     html += '<td style="padding:4px 6px;text-align:right;font-weight:700;color:' + gapColor + '">' + gapDisp + '</td>';
@@ -3777,13 +3992,13 @@ function applyModeUI() {
   const btn = document.getElementById('mode-btn');
   const banner = document.getElementById('mode-banner');
   const staffLabel = document.getElementById('staff-label');
-  const panelIds = ['past-mobile', 'sun-hist-mobile', 'gap-mobile', 'usage-mobile', 'schedule-mobile', 'graph-mobile', 'money-graph-mobile'];
+  const panelIds = ['past-mobile', 'transfer-mobile', 'sun-hist-mobile', 'gap-mobile', 'usage-mobile', 'schedule-mobile', 'graph-mobile', 'money-graph-mobile'];
 
   adminEls.forEach(function(el) {
     if (isAdminMode) {
       // daily-colはweeklyFixed=trueのものは非表示のまま
       if (el.id && el.id.startsWith('daily-col-') && el.dataset.weekly === 'true') return;
-      if (el.id === 'past-header' || el.id === 'sun-hist-header' || el.id === 'gap-header' || el.id === 'usage-header' || el.id === 'schedule-header' || el.id === 'graph-header' || el.id === 'money-graph-header') return;  // 個別に制御
+      if (el.id === 'past-header' || el.id === 'transfer-header' || el.id === 'sun-hist-header' || el.id === 'gap-header' || el.id === 'usage-header' || el.id === 'schedule-header' || el.id === 'graph-header' || el.id === 'money-graph-header') return;  // 個別に制御
       if (panelIds.indexOf(el.id) !== -1) return;  // パネル本体は開閉状態を保つ
       if (el.classList.contains('save-bar')) el.style.display = 'flex';
       else if (el.tagName === 'BUTTON') el.style.display = 'inline-block';
@@ -3800,7 +4015,7 @@ function applyModeUI() {
     if (staffLabel) staffLabel.textContent = '⚙️ 管理者';
     showWeeklyInputs(true);
     // パネルのヘッダーを表示（パネル本体の開閉は触らない）
-    ['past-header', 'sun-hist-header', 'gap-header', 'usage-header', 'schedule-header', 'graph-header', 'money-graph-header'].forEach(function(id) {
+    ['past-header', 'transfer-header', 'sun-hist-header', 'gap-header', 'usage-header', 'schedule-header', 'graph-header', 'money-graph-header'].forEach(function(id) {
       var h = document.getElementById(id);
       if (h) h.style.display = 'flex';
     });
@@ -3829,7 +4044,7 @@ function toggleMode() {
     var fnEl = document.getElementById('facility-name');
     if (fnEl) fnEl.value = localStorage.getItem('facility_name') || '';
     // 各パネルを閉じた状態にリセット（切替時のみ。applyModeUI は開閉を触らない）
-    [['past-mobile', 'past-toggle-icon'], ['sun-hist-mobile', 'sun-hist-toggle-icon'], ['gap-mobile', 'gap-toggle-icon'], ['usage-mobile', 'usage-toggle-icon'],
+    [['past-mobile', 'past-toggle-icon'], ['transfer-mobile', 'transfer-toggle-icon'], ['sun-hist-mobile', 'sun-hist-toggle-icon'], ['gap-mobile', 'gap-toggle-icon'], ['usage-mobile', 'usage-toggle-icon'],
      ['schedule-mobile', 'schedule-toggle-icon'], ['graph-mobile', 'graph-toggle-icon'], ['money-graph-mobile', 'money-graph-toggle-icon']].forEach(function(pr) {
       var pn = document.getElementById(pr[0]);
       var ic = document.getElementById(pr[1]);
@@ -4351,6 +4566,7 @@ function exportData() {
   try { data.weeklyFixed = JSON.parse(localStorage.getItem('diaper_weekly_fixed') || '{}'); } catch(e) {}
   try { data.orderSchedule = JSON.parse(localStorage.getItem(SCHEDULE_KEY) || '{}'); } catch(e) {}
   try { data.unitPrices = JSON.parse(localStorage.getItem(UNIT_PRICE_KEY) || '{}'); } catch(e) {}
+  data.transfers = loadTransfers();
   data.spareStock = {};
   FLOORS.forEach(function(f) { try { data.spareStock[f] = JSON.parse(localStorage.getItem(spareKey(f)) || '{}'); } catch(e) {} });
   data.usageFactors = {};
@@ -4465,6 +4681,7 @@ function importData(event) {
         if (data.reflectDates && data.reflectDates[f]) writes['diaper_room_reflect_date_' + f] = String(data.reflectDates[f]);
       });
       if (data.facilityName) writes['facility_name'] = String(data.facilityName);
+      if (Array.isArray(data.transfers)) writes[TRANSFER_KEY] = JSON.stringify(data.transfers);
       if (data.weeklyFixed) writes['diaper_weekly_fixed'] = JSON.stringify(data.weeklyFixed);
       if (data.orderSchedule) writes[SCHEDULE_KEY] = JSON.stringify(data.orderSchedule);
       if (data.unitPrices) writes[UNIT_PRICE_KEY] = JSON.stringify(data.unitPrices);
