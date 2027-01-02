@@ -573,12 +573,12 @@
     <div id="popup-content-mobile" style="overflow-y:auto;flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr;gap:0 8px"></div>
     <div style="display:flex;gap:8px;margin:12px 0;flex-shrink:0">
       <div style="flex:1;border:2px solid var(--order);border-radius:8px;padding:6px;text-align:center">
-        <span style="font-size:10px;color:var(--ink-3);display:block">パッド・テープ計</span>
+        <span style="font-size:10px;color:var(--ink-3);display:block">パッド・テープ・リハパン計</span>
         <span id="popup-pad-tot-mobile" style="font-size:22px;font-weight:900;color:var(--order)">0</span>
         <span style="font-size:12px;color:var(--ink-3);margin-left:4px">箱</span>
       </div>
       <div style="flex:1;border:2px solid var(--order);border-radius:8px;padding:6px;text-align:center">
-        <span style="font-size:10px;color:var(--ink-3);display:block">リハパン・吸水シート計</span>
+        <span style="font-size:10px;color:var(--ink-3);display:block">吸水シート計</span>
         <span id="popup-tape-tot-mobile" style="font-size:22px;font-weight:900;color:var(--order)">0</span>
         <span style="font-size:12px;color:var(--ink-3);margin-left:4px">箱</span>
       </div>
@@ -1426,10 +1426,8 @@ function updateCard(pid) {
 
 function updateSummary() {
   const cats = ["pad","tape","pants"];
-  const group1 = ["pad","tape"];
-  const group2 = ["pants"];  // 吸水シートも下の「その他」でここに合算
   let totalBoxes = 0, totalPieces = 0, html = "";
-  let group1Total = 0, group2Total = 0;
+  let group1Total = 0, group2Total = 0;  // パッド・テープ・リハパン／吸水シート
 
   cats.forEach(function(cat) {
     const items = products.filter(function(p) { return p.cat === cat && !p.special && state[currentFloor][p.id].orderQty > 0; });
@@ -1439,8 +1437,7 @@ function updateSummary() {
     items.forEach(function(p) {
       const qty = state[currentFloor][p.id].orderQty;
       totalBoxes += qty; totalPieces += qty * p.perBox;
-      if (group1.includes(cat)) group1Total += qty;
-      if (group2.includes(cat)) group2Total += qty;
+      group1Total += qty;
       const dot = p.color && colorDot[p.color]
         ? "<span style=\"width:10px;height:10px;border-radius:50%;background:" + (colorDot[p.color]) + ";border:1px solid rgba(0,0,0,0.15);display:inline-block;margin-right:4px;flex-shrink:0;vertical-align:middle\"></span>"
         : '';
@@ -1449,7 +1446,7 @@ function updateSummary() {
     html += "</div>";
   });
 
-  // その他（吸水シート）：リハパンと同じグループに合計する
+  // その他（吸水シート）：ほかの種類とは分けて合計する
   const others = products.filter(function(p) { return p.special && state[currentFloor][p.id].orderQty > 0; });
   if (others.length) {
     html += "<div class=\"summary-cat-label\">その他</div><div class=\"summary-items\">";
@@ -1465,8 +1462,8 @@ function updateSummary() {
   // 2グループ合計
   if (group1Total > 0 || group2Total > 0) {
     html += "<div style=\"display:flex;gap:10px;justify-content:flex-end;margin-top:8px;flex-wrap:wrap\">";
-    if (group1Total > 0) html += "<div style=\"background:rgba(255,255,255,0.7);border:2px solid var(--order);border-radius:12px;padding:8px 4px;text-align:center\"><div style=\"font-size:15px;font-weight:800;color:#1a1a1a\">パッド・テープ計</div><div style=\"font-size:26px;font-weight:800;color:var(--order)\">" + (group1Total) + "箱</div></div>";
-    if (group2Total > 0) html += "<div style=\"background:rgba(255,255,255,0.7);border:2px solid var(--order);border-radius:12px;padding:8px 4px;text-align:center\"><div style=\"font-size:15px;font-weight:800;color:#1a1a1a\">リハパン・吸水シート計</div><div style=\"font-size:26px;font-weight:800;color:var(--order)\">" + (group2Total) + "箱</div></div>";
+    if (group1Total > 0) html += "<div style=\"background:rgba(255,255,255,0.7);border:2px solid var(--order);border-radius:12px;padding:8px 4px;text-align:center\"><div style=\"font-size:15px;font-weight:800;color:#1a1a1a\">パッド・テープ・リハパン計</div><div style=\"font-size:26px;font-weight:800;color:var(--order)\">" + (group1Total) + "箱</div></div>";
+    if (group2Total > 0) html += "<div style=\"background:rgba(255,255,255,0.7);border:2px solid var(--order);border-radius:12px;padding:8px 4px;text-align:center\"><div style=\"font-size:15px;font-weight:800;color:#1a1a1a\">吸水シート計</div><div style=\"font-size:26px;font-weight:800;color:var(--order)\">" + (group2Total) + "箱</div></div>";
     html += "</div>";
   }
 
@@ -1863,7 +1860,7 @@ function fillOrderPopup(qtyOf) {
     { label:'その他', cat:null, special:true }
   ];
   var html = '';
-  var padTapeTot = 0, pantsSheetTot = 0;
+  var mainTot = 0, sheetTot = 0;
   for (var i = 0; i < catDef.length; i++) {
     var g = catDef[i];
     var ordered = [];
@@ -1878,13 +1875,13 @@ function fillOrderPopup(qtyOf) {
       var op = ordered[k];
       var qty = qtyOf(op.id);
       html += '<div style="display:flex;align-items:center;justify-content:space-between;padding:4px 8px;background:#f9f9f9;border-radius:8px;margin-bottom:3px"><span style="font-size:14px;font-weight:700">' + (op.short||op.name) + '</span><span style="white-space:nowrap"><span style="font-size:18px;font-weight:900;color:var(--order)">' + qty + '</span><span style="font-size:12px;color:var(--ink-3);margin-left:4px">箱</span></span></div>';
-      if (op.cat === 'pad' || op.cat === 'tape') padTapeTot += qty;
-      else pantsSheetTot += qty;
+      if (op.special) sheetTot += qty;
+      else mainTot += qty;
     }
   }
   document.getElementById('popup-content-mobile').innerHTML = html;
-  document.getElementById('popup-pad-tot-mobile').textContent = padTapeTot;
-  document.getElementById('popup-tape-tot-mobile').textContent = pantsSheetTot;
+  document.getElementById('popup-pad-tot-mobile').textContent = mainTot;
+  document.getElementById('popup-tape-tot-mobile').textContent = sheetTot;
 }
 
 // 表示中の階の、最新の確定済み注文
@@ -2806,12 +2803,12 @@ function confirmPastRecord() {
     var blank = v.boxes === '' && v.bags === '';
     if (blank) blanks.push(p.short || p.name);
     input[p.id] = { boxes: v.boxes || 0, bags: v.bags || 0, qty: v.qty || 0, unknown: blank && noStock };
-    if (p.cat === 'pants') group2 += input[p.id].qty; else group1 += input[p.id].qty;
+    if (p.special) group2 += input[p.id].qty; else group1 += input[p.id].qty;
   });
   if (!any) { showToast('⚠ 在庫か注文の数を入れてください'); return; }
   var date = f.date;
   showConfirmMobile(floorLabel(floor) + '　' + pastDateLabel(date) + ' の記録を保存しますか？'
-    + '\n\n注文：パッド・テープ計 ' + group1 + '箱\n　　　リハパン・吸水シート計 ' + group2 + '箱'
+    + '\n\n注文：パッド・テープ・リハパン計 ' + group1 + '箱\n　　　吸水シート計 ' + group2 + '箱'
     + (!blanks.length ? ''
       : noStock && blanks.length === products.length ? '\n\n在庫：記録なし（注文数だけ残します）'
       : '\n\n在庫が空欄の商品は「' + (noStock ? '記録なし' : '0') + '」にします：\n' + blanks.join('・'))
