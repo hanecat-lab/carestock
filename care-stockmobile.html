@@ -516,11 +516,22 @@
     #header { background: #cfe8cf !important;
       -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
   }
-  /* 「視差を減らす」 */
-  @media (prefers-reduced-motion: reduce) {
-    * { transition: none !important; animation: none !important; scroll-behavior: auto !important;
-        transform: none !important; }
-  }
+  /* アニメーション「なし」。端末の「視差効果を減らす」は見ず、アプリ内の設定（diaper_motion）だけで決める */
+  html[data-motion="off"] * { transition: none !important; animation: none !important; scroll-behavior: auto !important;
+    transform: none !important; }
+
+  /* アニメーションの飾り。操作のじゃまをしないよう、どれもタップを素通しする */
+  .btn-confirm { position: relative; overflow: hidden; }
+  .confirm-shine { position: absolute; top: 0; bottom: 0; left: 0; width: 40%; pointer-events: none;
+    background: linear-gradient(100deg, rgba(255,255,255,0), rgba(255,255,255,.55), rgba(255,255,255,0)); }
+  .fx-box { position: fixed; z-index: 998; font-size: 22px; line-height: 1; pointer-events: none; }
+  #fx-layer { position: fixed; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; pointer-events: none; z-index: 998; }
+  .fx-truck { position: absolute; left: 0; top: calc(50% + 64px); font-size: 72px; line-height: 1; white-space: nowrap; }
+  .fx-truck span { position: absolute; font-size: 26px; line-height: 1; bottom: 84%; }
+  .fx-paper { position: absolute; left: 50%; top: 50%; width: 9px; height: 13px; border-radius: 2px; }
+  .motion-btn { flex: 1; min-height: 48px; padding: 8px 4px; border: 2px solid #ddd; border-radius: 12px;
+    background: #fff; color: var(--ink-2); font-size: 14px; font-weight: 800; font-family: inherit; cursor: pointer; }
+  .motion-btn[aria-pressed="true"] { border-color: var(--ok); background: #d6edd6; color: #0a2a0a; }
 </style>
 <!-- Firebase SDK -->
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
@@ -592,10 +603,10 @@
   </div>
 </div>
 
-<button class="btn-scroll-summary" onclick="const el=document.getElementById('summary');const header=document.getElementById('header');const offset=el.getBoundingClientRect().top+window.scrollY-header.offsetHeight-8;window.scrollTo({top:offset,behavior:'smooth'})"><span style="font-size:14px;background:#fff;color:var(--info);border:2px solid var(--info);border-radius:50%;width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;margin-right:6px;flex-shrink:0;font-weight:800;vertical-align:middle">3</span>📋 注文確定画面へ ↓</button>
+<button class="btn-scroll-summary" onclick="const el=document.getElementById('summary');const header=document.getElementById('header');const offset=el.getBoundingClientRect().top+window.scrollY-header.offsetHeight-8;window.scrollTo({top:offset,behavior:scrollMode()})"><span style="font-size:14px;background:#fff;color:var(--info);border:2px solid var(--info);border-radius:50%;width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;margin-right:6px;flex-shrink:0;font-weight:800;vertical-align:middle">3</span>📋 注文確定画面へ ↓</button>
 <div id="cards"></div>
 <div id="scroll-top-btn-wrap" style="text-align:center;padding:10px 16px 4px">
-  <button onclick="window.scrollTo({top:0,behavior:'smooth'})" style="padding:12px 32px;background:#d6edd6;color:#0a4a0a;border:2px solid #4a8a4a;border-radius:16px;font-size:18px;font-weight:800;cursor:pointer;font-family:inherit">↑ 上に戻る</button>
+  <button onclick="window.scrollTo({top:0,behavior:scrollMode()})" style="padding:12px 32px;background:#d6edd6;color:#0a4a0a;border:2px solid #4a8a4a;border-radius:16px;font-size:18px;font-weight:800;cursor:pointer;font-family:inherit">↑ 上に戻る</button>
 </div>
 <div id="room-section"></div>
 
@@ -607,7 +618,7 @@
   <div id="total-boxes" style="display:none">0</div>
   <div id="total-pieces" style="display:none">0</div>
   <div style="padding: 10px 0 4px;">
-    <button class="btn-confirm" onclick="confirmOrder()">✅ 注文確定・履歴に保存</button>
+    <button class="btn-confirm" onclick="confirmOrder()" onpointerdown="shineConfirm(this)">✅ 注文確定・履歴に保存</button>
     <button id="last-order-btn" onclick="showLastOrder()" style="display:none;width:100%;margin-top:10px;padding:12px;background:#fff;color:var(--info);border:2px solid var(--info);border-radius:12px;font-size:15px;font-weight:800;cursor:pointer;font-family:inherit"></button>
     <button id="add-one-btn" onclick="openAddOne()" style="display:none;width:100%;margin-top:10px;padding:12px;background:#fff;color:var(--ok);border:2px solid var(--ok);border-radius:12px;font-size:15px;font-weight:800;cursor:pointer;font-family:inherit"></button>
   </div>
@@ -709,6 +720,15 @@
     <input type="text" id="facility-name" placeholder="例：ケアユニット" value=""
       style="width:100%;padding:8px;border:1.5px solid #dde8e4;border-radius:8px;font-size:14px;font-family:inherit;box-sizing:border-box"
       oninput="localStorage.setItem('facility_name', this.value)" onchange="lsSet('facility_name', this.value)">
+  </div>
+  <div style="margin-bottom:12px">
+    <div style="font-size:13px;font-weight:800;margin-bottom:4px">✨ アニメーション</div>
+    <div style="display:flex;gap:6px">
+      <button type="button" class="motion-btn" data-level="full" onclick="setMotion('full')">にぎやか</button>
+      <button type="button" class="motion-btn" data-level="mid" onclick="setMotion('mid')">ひかえめ</button>
+      <button type="button" class="motion-btn" data-level="off" onclick="setMotion('off')">なし</button>
+    </div>
+    <div style="font-size:11px;color:var(--ink-3);margin-top:4px">すべての端末で共通です。「ひかえめ」は、トラック・紙吹雪・箱が出ません。</div>
   </div>
   <div class="backup-btns">
     <button class="btn-export" onclick="exportData()">📤 全データ書き出し</button>
@@ -845,6 +865,7 @@ function fbInitLoad(db) {
       renderHistory();
       var fnEl = document.getElementById('facility-name');
       if (fnEl) fnEl.value = localStorage.getItem('facility_name') || '';
+      applyMotion();
       reflectRoomToDaily(true);
       updateReflectDateLabel();
       updateRoomReflectLabelMobile();
@@ -866,7 +887,7 @@ function fbInitLoad(db) {
         'diaper_room_change_memo_2F', 'diaper_room_change_memo_3F',
         'diaper_room_change_date_2F', 'diaper_room_change_date_3F',
         'diaper_thu_record_2F', 'diaper_thu_record_3F',
-        'facility_name'
+        'facility_name', 'diaper_motion'
       ];
       var uploaded = false;
       lsKeys.forEach(function(key) {
@@ -898,6 +919,7 @@ function fbInitLoad(db) {
           var val = d[key];
           localStorage.setItem(key, typeof val === 'string' ? val : JSON.stringify(val));
         });
+        applyMotion();
         restoreLocalFloor();
         FLOORS.forEach(function(f) { loadDailyUse(f); });
         buildCards();
@@ -1740,11 +1762,139 @@ setInterval(function() {
   handleDayChange(false);
 }, 60000);
 
+// --- アニメーション --- 見た目だけ。数字や保存には関わらない
+const MOTION_KEY = 'diaper_motion';   // full＝にぎやか / mid＝ひかえめ / off＝なし（全端末共通）
+
+function motionLevel() {
+  var v = localStorage.getItem(MOTION_KEY);
+  return v === 'mid' || v === 'off' ? v : 'full';
+}
+
+function applyMotion() {
+  var level = motionLevel();
+  document.documentElement.setAttribute('data-motion', level);
+  document.querySelectorAll('.motion-btn').forEach(function(b) {
+    b.setAttribute('aria-pressed', b.dataset.level === level ? 'true' : 'false');
+  });
+}
+
+function setMotion(level) {
+  lsSet(MOTION_KEY, level);
+  applyMotion();
+}
+
+function scrollMode() { return motionLevel() === 'off' ? 'auto' : 'smooth'; }
+
+// 動きに失敗しても、操作や保存を止めない
+function playMotion(el, frames, opt) {
+  if (!el || !el.animate || motionLevel() === 'off') return null;
+  try { return el.animate(frames, opt); } catch(e) { return null; }
+}
+
+// 飾りを1つ動かし、終わったら消す
+function playAndRemove(el, frames, opt) {
+  var a = playMotion(el, frames, opt);
+  if (a) a.onfinish = function() { el.remove(); };
+  else el.remove();
+}
+
+function fxElement(tag, cls, text) {
+  var el = document.createElement(tag);
+  el.className = cls;
+  el.setAttribute('aria-hidden', 'true');
+  if (text) el.textContent = text;
+  return el;
+}
+
+// ＋／−を押したとき：数字とボタンが弾んで光る。withBox なら📦も浮かぶ
+function bounceStep(input, withBox) {
+  if (motionLevel() === 'off') return;
+  var ev = window.event, btn = ev && ev.target && ev.target.closest ? ev.target.closest('.spin-btn') : null;
+  playMotion(input, [{ transform: 'scale(1)' }, { transform: 'scale(1.15)' }, { transform: 'scale(1)' }], { duration: 200, easing: 'ease-out' });
+  if (!btn) return;
+  playMotion(btn, [
+    { transform: 'scale(.94)', boxShadow: '0 0 0 0 rgba(255,193,7,.75)' },
+    { transform: 'scale(1.06)', boxShadow: '0 0 10px 5px rgba(255,193,7,.45)' },
+    { transform: 'scale(1)', boxShadow: '0 0 12px 8px rgba(255,193,7,0)' }
+  ], { duration: 240, easing: 'ease-out' });
+  if (!withBox || motionLevel() !== 'full' || document.querySelectorAll('.fx-box').length >= 3) return;
+  var rect = btn.getBoundingClientRect(), box = fxElement('div', 'fx-box', '📦');
+  box.style.left = (rect.left + rect.width / 2 - 11) + 'px';
+  box.style.top = (rect.top - 12) + 'px';
+  document.body.appendChild(box);
+  playAndRemove(box, [
+    { transform: 'translateY(8px) scale(.6)', opacity: 0 },
+    { transform: 'translateY(-10px) scale(1.1)', opacity: 1, offset: .35 },
+    { transform: 'translateY(-38px) scale(1)', opacity: 0 }
+  ], { duration: 500, easing: 'ease-out' });
+}
+
+// タブや階を切り替えたとき：カードが上から順にふわっと出る
+function revealCards() {
+  document.querySelectorAll('#cards .card.visible').forEach(function(card, i) {
+    playMotion(card, [{ opacity: 0, transform: 'translateY(14px)' }, { opacity: 1, transform: 'none' }],
+      { duration: 200, delay: Math.min(i * 30, 150), easing: 'ease-out', fill: 'backwards' });
+  });
+}
+
+// 「注文確定」ボタンを押したとき：表面を光が横切る
+function shineConfirm(btn) {
+  if (motionLevel() === 'off' || btn.querySelector('.confirm-shine')) return;
+  var shine = fxElement('span', 'confirm-shine');
+  btn.appendChild(shine);
+  playAndRemove(shine, [{ transform: 'translateX(-110%)' }, { transform: 'translateX(260%)' }], { duration: 450, easing: 'ease-in-out' });
+}
+
+function clearCelebration() {
+  var layer = document.getElementById('fx-layer');
+  if (layer) layer.remove();
+  document.removeEventListener('pointerdown', clearCelebration, true);
+}
+
+// 注文を確定したとき：お知らせが弾み、「にぎやか」ならトラックと紙吹雪も出る
+function celebrateOrder() {
+  try {
+    playMotion(document.getElementById('toast'),
+      [{ transform: 'scale(.6)' }, { transform: 'scale(1.1)' }, { transform: 'scale(.97)' }, { transform: 'scale(1)' }], { duration: 420, easing: 'ease-out' });
+    clearCelebration();
+    if (motionLevel() !== 'full') return;
+    var layer = fxElement('div', '');
+    layer.id = 'fx-layer';
+    document.body.appendChild(layer);
+    document.addEventListener('pointerdown', clearCelebration, true);   // 触れたらすぐ消す
+
+    var colors = ['#f9a825', '#2e7d32', '#1565c0', '#d84315', '#ec407a'];
+    for (var i = 0; i < 20; i++) {
+      var paper = fxElement('div', 'fx-paper'), side = i % 2 ? 1 : -1;
+      var x = side * (30 + Math.random() * 130), up = -(70 + Math.random() * 130), turn = side * (200 + Math.random() * 300);
+      paper.style.background = colors[i % colors.length];
+      layer.appendChild(paper);
+      playAndRemove(paper, [
+        { transform: 'translate(0,0) rotate(0deg)', opacity: 1, easing: 'ease-out' },
+        { transform: 'translate(' + x * .8 + 'px,' + up + 'px) rotate(' + turn / 2 + 'deg)', opacity: 1, offset: .4, easing: 'ease-in' },
+        { transform: 'translate(' + x + 'px,' + (up + 260) + 'px) rotate(' + turn + 'deg)', opacity: 0 }
+      ], { duration: 1200 + Math.random() * 250 });
+    }
+
+    // 🚚 の絵は左向きなので、右から左へ走らせる
+    var truck = fxElement('div', 'fx-truck', '🚚');
+    ['34%', '64%'].forEach(function(left) {
+      var load = fxElement('span', '', '📦');
+      load.style.left = left;
+      truck.appendChild(load);
+    });
+    layer.appendChild(truck);
+    var run = playMotion(truck, [{ transform: 'translateX(100vw)' }, { transform: 'translateX(-130%)' }], { duration: 1500, easing: 'cubic-bezier(.3,.5,.7,.5)' });
+    if (run) run.onfinish = function() { if (layer.parentNode) clearCelebration(); };
+    else clearCelebration();
+  } catch(e) { clearCelebration(); }
+}
+
 function switchFloor(floor, btn) {
   flushDraftSave();   // 旧フロアの保留中の下書きを、フロアを切り替える前に保存する
   currentFloor = floor;
   localStorage.setItem('diaper_local_floor', floor);
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  window.scrollTo({ top: 0, behavior:scrollMode() });
   document.querySelectorAll(".floor-tab").forEach(function(t) { t.classList.remove("active"); });
   btn.classList.add("active");
   var reflectDate = localStorage.getItem('diaper_room_reflect_date_' + floor) || '';
@@ -1763,6 +1913,7 @@ function switchFloor(floor, btn) {
   if (currentCat === 'room') buildRoomSection();
   refreshOpenPanels();
   if (document.getElementById('past-mobile').style.display !== 'none') renderPastMobile();
+  revealCards();
 }
 
 function switchCat(cat, btn) {
@@ -1791,7 +1942,7 @@ function switchCat(cat, btn) {
 
   if (isRoom) {
     buildRoomSection();
-    requestAnimationFrame(function() { window.scrollTo({ top: 0, behavior: "smooth" }); });
+    requestAnimationFrame(function() { window.scrollTo({ top: 0, behavior:scrollMode() }); });
     return;
   }
 
@@ -1804,7 +1955,8 @@ function switchCat(cat, btn) {
       card.className = "card" + (p.cat === cat ? " visible" : "") + (isLow ? " low" : "");
     }
   });
-  requestAnimationFrame(function() { window.scrollTo({ top: 0, behavior: "smooth" }); });
+  revealCards();
+  requestAnimationFrame(function() { window.scrollTo({ top: 0, behavior:scrollMode() }); });
 }
 
 function autoFill() {
@@ -1988,7 +2140,7 @@ function recallTodayOrder() {
   const differs = products.some(function(p) { return fields.some(function(k) { return (cur[p.id][k] || 0) !== input[p.id][k]; }); });
   const apply = function() {
     loadSavedInput(floor, input);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior:scrollMode() });
     showToast('✏️ 今日の注文を呼び出しました。数を直してください');
   };
   if (hasInput && differs) {
@@ -2221,6 +2373,7 @@ function doConfirmOrder(dateStr) {
   products.forEach(function(p) { updateCard(p.id); });
   refreshOpenPanels();   // 開いているパネル（金額グラフ含む）へ確定内容を反映
   setTimeout(function() { window.scrollTo({ top: scrollY, behavior: 'instant' }); }, 50);
+  celebrateOrder();
 }
 
 // 下書き復元の3択（× = 決定せず閉じる / 新しく入力 = 破棄 / 復元する）
@@ -2391,7 +2544,7 @@ function toggleHistory() {
     renderHistory();
     requestAnimationFrame(function() {
       var header = document.getElementById('history-section');
-      if (header) header.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (header) header.scrollIntoView({ behavior:scrollMode(), block: 'start' });
     });
   } else {
     body.style.display = "none";
@@ -3041,6 +3194,7 @@ function stepAddOne(key, delta) {
   var cur = parseInt(el.value) || 0;
   if (cur + delta < 0) return;
   el.value = cur + delta || '';
+  bounceStep(el, false);
 }
 
 function confirmAddOne(pid, date) {
@@ -4206,7 +4360,7 @@ function toggleRoom(roomNo) {
     if (card) {
       const header = document.getElementById('header');
       const offset = card.getBoundingClientRect().top + window.scrollY - header.offsetHeight - 8;
-      window.scrollTo({ top: offset, behavior: 'smooth' });
+      window.scrollTo({ top: offset, behavior:scrollMode() });
     }
   }
 }
@@ -4289,6 +4443,7 @@ function stepInput(id, delta, field, pid) {
   var v = Math.max(0, (parseInt(el.value) || 0) + delta);
   el.value = v;
   onInput(pid, field, v);
+  bounceStep(el, delta > 0 && field !== 'stockBags');
 }
 // --- 連休モード ---
 var orderWeeks = 2;
@@ -5105,6 +5260,7 @@ function checkAndResetIfNewDay() {
 }
 
 // --- 初期化 ---
+applyMotion();
 restoreLocalFloor();
 FLOORS.forEach(function(f) { loadDailyUse(f); });
 checkAndResetIfNewDay();
