@@ -967,6 +967,17 @@ function deliveryDateOf(orderDate) {
   return d;
 }
 
+// from の日より後、to の日までに届いた注文の箱数（在庫を記録していない日の注文も含む）
+function deliveredBoxes(floor, pid, from, to) {
+  var start = parseHistDate(from), end = parseHistDate(to);
+  return loadHistory().reduce(function(sum, h) {
+    if (h.floor !== floor || !h.date || !h.orders || h.orders[pid] == null) return sum;
+    var arrive = deliveryDateOf(h.date);
+    if (arrive <= start || arrive > end) return sum;
+    return sum + (parseInt(h.orders[pid].qty != null ? h.orders[pid].qty : h.orders[pid]) || 0);
+  }, 0);
+}
+
 // 注文(今日)→納品 の日数
 function deliveryGapDays() {
   var today = new Date(); today.setHours(0,0,0,0);
@@ -1387,19 +1398,7 @@ function updateCard(pid) {
     } else {
       const prevBags = lastRec.stocks[p.id].bags || 0;
       const prevStock = prevBoxes * p.perBox + prevBags * p.perBag;
-      let prevOrderBoxes = 0;
-      try {
-        const allH = loadHistory();
-        // 前回の在庫記録より後、今日までに届いた注文をすべて足す（在庫を記録していない日の注文も含む）
-        const from = parseHistDate(lastRec.date);
-        const to = new Date(); to.setHours(0,0,0,0);
-        allH.forEach(function(h) {
-          if (h.floor !== currentFloor || !h.date || !h.orders || h.orders[p.id] == null) return;
-          const arrive = deliveryDateOf(h.date);
-          if (arrive <= from || arrive > to) return;
-          prevOrderBoxes += parseInt(h.orders[p.id].qty != null ? h.orders[p.id].qty : h.orders[p.id]) || 0;
-        });
-      } catch(e2) {}
+      const prevOrderBoxes = deliveredBoxes(currentFloor, p.id, lastRec.date, getTodayStr().replace(/-/g, '/'));
       // 別の階からもらった分は使った量に足し、渡した分は引く
       const moved = transferNet(currentFloor, p, lastRec.date, getTodayStr().replace(/-/g, '/'));
       const actualUsed = prevStock + prevOrderBoxes * p.perBox + moved - totalStock(p);
@@ -3815,20 +3814,22 @@ function renderGapMobile() {
   var lastWeek = hist[1];
   var html = '<div style="color:var(--ink-3);padding:2px 4px 6px">予想日：' + lastWeek.date + '　実績日：' + thisWeek.date + '（' + floorLabel(currentFloor) + '）</div>';
   html += '<table style="border-collapse:collapse;width:100%;font-size:11px">';
-  html += '<tr style="background:#f0f0f0"><th style="padding:4px 6px;text-align:left">商品</th><th style="padding:4px 6px;text-align:right">先週の予想</th><th style="padding:4px 6px;text-align:right">今週の実際</th><th style="padding:4px 6px;text-align:right">差</th></tr>';
+  html += '<tr style="background:#f0f0f0"><th style="padding:4px 6px;text-align:left">商品</th><th style="padding:4px 6px;text-align:right">予想</th><th style="padding:4px 6px;text-align:right">実際</th><th style="padding:4px 6px;text-align:right">差</th></tr>';
   var gapDays = dateDiffDays(lastWeek.date, thisWeek.date);
-  if (gapDays < 4 || gapDays > 10) {
-    html = '<div style="color:var(--danger);font-weight:700;padding:4px;line-height:1.6">⚠ 2つの記録の間が' + gapDays + '日あいています。予想は約1週間分のため、正しく比べられません。</div>' + html;
-  }
+  html = '<div style="color:var(--ink-2);font-weight:700;padding:4px 4px 0;line-height:1.6">' + gapDays + '日分の使用量で計算しています</div>' + html;
   var anyRow = false;
   products.forEach(function(p) {
     if (p.special) return;
-    var predicted = lastWeek.items && lastWeek.items[p.id] != null ? (parseInt(lastWeek.items[p.id]) || 0) : null;
+    var prevRaw = lastWeek.stocks && lastWeek.stocks[p.id];
     var actualRaw = thisWeek.stocks && thisWeek.stocks[p.id];
-    if (predicted == null || !actualRaw) return;   // どちらかの記録がない商品は比較しない
+    if (!prevRaw || !actualRaw) return;   // どちらかの記録がない商品は比較しない
     var actual = actualRaw ? ((parseInt(actualRaw.boxes)||0)*p.perBox + (parseInt(actualRaw.bags)||0)*(p.perBag||1)) : 0;
     var moved = transferNet(currentFloor, p, lastWeek.date, thisWeek.date);
-    predicted = (predicted || 0) + moved;
+    // 前回の在庫 ＋ 届いた注文 − 1日の使用量×あいた日数 − 余裕分（来週の在庫予想と同じ袋数）
+    var dayUse = p.weeklyFixed === null ? state[currentFloor][p.id].dailyUse : weeklyNeed(p) / DAYS_WEEK_NORMAL;
+    var predicted = Math.round((parseInt(prevRaw.boxes)||0)*p.perBox + (parseInt(prevRaw.bags)||0)*(p.perBag||1)
+      + deliveredBoxes(currentFloor, p.id, lastWeek.date, thisWeek.date) * p.perBox + moved
+      - dayUse * gapDays - p.perBag * (p.weeklyFixed === null ? 1.5 : 2));
     anyRow = true;
     var gap = actual - predicted;
     var gapColor = gap === 0 ? '#888' : (gap > 0 ? '#1565c0' : '#e65100');
@@ -3843,7 +3844,9 @@ function renderGapMobile() {
   });
   html += '</table>';
   if (!anyRow) { panel.innerHTML = '<div style="color:var(--ink-3);padding:4px">表示できるデータがありません</div>'; return; }
-  html += '<div style="color:var(--ink-3);padding:4px;font-size:10px">＋：予想より在庫が多かった／−：予想より在庫が少なかった</div>';
+  html += '<div style="color:var(--ink-3);padding:4px;font-size:10px">＋：予想より在庫が多かった／−：予想より在庫が少なかった'
+    + '<br>予想＝前回の在庫＋届いた注文−1日の使用量×あいた日数−余裕分'
+    + '<br>余裕分はパッド1.5袋、テープ止め・リハパン2袋です。予定どおりに使うと、その分だけ＋に出ます</div>';
   panel.innerHTML = html;
 }
 // --- 居室データ ---
