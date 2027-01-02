@@ -609,6 +609,7 @@
   <div style="padding: 10px 0 4px;">
     <button class="btn-confirm" onclick="confirmOrder()">✅ 注文確定・履歴に保存</button>
     <button id="last-order-btn" onclick="showLastOrder()" style="display:none;width:100%;margin-top:10px;padding:12px;background:#fff;color:var(--info);border:2px solid var(--info);border-radius:12px;font-size:15px;font-weight:800;cursor:pointer;font-family:inherit"></button>
+    <button id="add-one-btn" onclick="openAddOne()" style="display:none;width:100%;margin-top:10px;padding:12px;background:#fff;color:var(--ok);border:2px solid var(--ok);border-radius:12px;font-size:15px;font-weight:800;cursor:pointer;font-family:inherit"></button>
   </div>
   <div class="logic-box admin-only">
     <button onclick="var b=this.nextElementSibling;b.style.display=b.style.display==='none'?'block':'none';this.textContent=this.textContent.startsWith('▶')?'▼ 計算ロジック':'▶ 計算ロジック'"
@@ -1504,6 +1505,7 @@ function onInput(pid, field, val) {
   _inputDate[currentFloor] = getTodayStr();
   _draftDeferred[currentFloor] = false;   // 実際に入力し直したら、このフロアの×による保留を解除する
   scheduleDraftSave();
+  updateAddOneBtn();
 }
 
 // --- バックグラウンド遷移で消える未保存の入力を端末内に一時退避（下書き） ---
@@ -1526,6 +1528,9 @@ var _draftDeferred = { '2F': false, '3F': false };
 // 未保存の入力を最後に実際に行った日（なければ null）。復元の確認はこの日だけ出す。
 // 下書きの保存日時は裏に回すたびに更新されるため、当日かどうかの判定には使えない
 var _inputDate = { '2F': null, '3F': null };
+// 画面の数字が、その日に保存した記録をもとにしている日（確定した直後・呼び出したあと）。
+// この間の0は意図した0なので、「入れた種類だけ足す」は尋ねない
+var _screenSavedDate = { '2F': null, '3F': null };
 
 function saveDraft(floor) {
   if (!canTouchDraft()) return;   // 起動時の復元確認が済むまでは下書きを触らない
@@ -1639,6 +1644,7 @@ function checkDraftOnStartup() {
     showDraftRestoreDialog(function() {        // 復元する
       restoreDraft(floor, draft.data);
       _inputDate[floor] = draft.date || getTodayStr();
+      updateAddOneBtn();
       // 表示中でないフロアは、開く前に落ちても失わないよう下書きを残す（次の入力・確定で更新/削除される）
       if (floor === currentFloor) clearDraft(floor);
       _draftDeferred[floor] = false;
@@ -1674,6 +1680,7 @@ function resetFloorInput(floor) {
   });
   if (_draftTimer && _draftTimerFloor === floor) { clearTimeout(_draftTimer); _draftTimer = null; }
   _inputDate[floor] = null;
+  _screenSavedDate[floor] = null;
   _carriedOver[floor] = false;
   _draftDeferred[floor] = false;
   clearDraft(floor);
@@ -1894,6 +1901,7 @@ function shortDate(s) {
 }
 
 function updateLastOrderBtn() {
+  updateAddOneBtn();
   const btn = document.getElementById('last-order-btn');
   if (!btn) return;
   const entry = latestOrderEntry();
@@ -1930,6 +1938,26 @@ function savedTodayInput() {
   return input;
 }
 
+// 保存済みの内容を、確定した直後と同じ状態で画面に出す
+function loadSavedInput(floor, input) {
+  products.forEach(function(p) { Object.assign(state[floor][p.id], input[p.id]); });
+  if (_draftTimer) { clearTimeout(_draftTimer); _draftTimer = null; }
+  _draftDeferred[floor] = false;
+  clearDraft(floor);
+  // 呼び出しただけで何も直さずに閉じたときは、次回に復元を尋ねない
+  markScreenSaved(floor);
+  syncInputsToState();
+  refreshOpenPanels();
+}
+
+// 画面の数字を保存済みとして扱う（復元や「入れた種類だけ足す」を尋ねない）
+function markScreenSaved(floor) {
+  _inputDate[floor] = null;
+  _screenSavedDate[floor] = getTodayStr();
+  _committedSnapshot = { floor: floor, json: JSON.stringify(draftDataOf(floor)) };
+  updateAddOneBtn();
+}
+
 // 今日確定した内容を入力欄に戻す。直したあと、通常どおり確定すると上書きになる
 function recallTodayOrder() {
   const input = savedTodayInput();
@@ -1940,15 +1968,7 @@ function recallTodayOrder() {
   const hasInput = products.some(function(p) { return fields.some(function(k) { return cur[p.id][k] > 0; }); });
   const differs = products.some(function(p) { return fields.some(function(k) { return (cur[p.id][k] || 0) !== input[p.id][k]; }); });
   const apply = function() {
-    products.forEach(function(p) { fields.forEach(function(k) { cur[p.id][k] = input[p.id][k]; }); });
-    if (_draftTimer) { clearTimeout(_draftTimer); _draftTimer = null; }
-    _draftDeferred[floor] = false;
-    clearDraft(floor);
-    // 呼び出しただけで何も直さずに閉じたときは、次回に復元を尋ねない
-    _inputDate[floor] = null;
-    _committedSnapshot = { floor: floor, json: JSON.stringify(draftDataOf(floor)) };
-    syncInputsToState();
-    refreshOpenPanels();
+    loadSavedInput(floor, input);
     window.scrollTo({ top: 0, behavior: 'smooth' });
     showToast('✏️ 今日の注文を呼び出しました。数を直してください');
   };
@@ -1986,7 +2006,7 @@ function showLastOrder() {
   document.getElementById('order-confirm-popup').style.display = 'flex';
 }
 
-function confirmOrder() {
+function confirmOrder(overwriteAll) {
   if (handleDayChange(false) && !_inputDate[currentFloor]) return;   // 確定済みの前日の数字だけだった
   if (_carriedOver[currentFloor]) {
     const cf = currentFloor;
@@ -1996,6 +2016,7 @@ function confirmOrder() {
       '続ける', '消して入れ直す');
     return;
   }
+  if (!overwriteAll && askAddTyped()) return;
   var anyOrder = false;
   products.forEach(function(p) { if (state[currentFloor][p.id].orderQty > 0) anyOrder = true; });
   if (!anyOrder) {
@@ -2068,8 +2089,7 @@ function saveStockOnly(dateStr) {
   fbWrite(glKey, glJson);
   // 記録した内容は確定扱いにし、下書き復元で聞かれないようにする
   clearDraft(currentFloor);
-  _inputDate[currentFloor] = null;
-  _committedSnapshot = { floor: currentFloor, json: JSON.stringify(draftDataOf(currentFloor)) };
+  markScreenSaved(currentFloor);
   showToast('💾 ' + floorLabel(currentFloor) + 'の在庫を記録しました');
   products.forEach(function(p) { updateCard(p.id); });
   refreshOpenPanels();
@@ -2091,8 +2111,7 @@ function cancelTodayOrder(dateStr) {
   } catch(e) {}
   renderThuCheck();
   clearDraft(floor);
-  _inputDate[floor] = null;
-  _committedSnapshot = { floor: floor, json: JSON.stringify(draftDataOf(floor)) };
+  markScreenSaved(floor);
   showToast('✅ ' + floorLabel(floor) + 'の今日の注文を取り消しました');
 }
 
@@ -2178,8 +2197,7 @@ function doConfirmOrder(dateStr) {
   products.forEach(function(p) { updatePrevBadge(p.id); });
   clearDraft(currentFloor);
   // 確定内容を記録し、このまま閉じても次回に復元を尋ねないようにする
-  _inputDate[currentFloor] = null;
-  _committedSnapshot = { floor: currentFloor, json: JSON.stringify(draftDataOf(currentFloor)) };
+  markScreenSaved(currentFloor);
   products.forEach(function(p) { updateCard(p.id); });
   refreshOpenPanels();   // 開いているパネル（金額グラフ含む）へ確定内容を反映
   setTimeout(function() { window.scrollTo({ top: scrollY, behavior: 'instant' }); }, 50);
@@ -2878,6 +2896,256 @@ function pastSundayItems(floor, input) {
     currentFloor = prevFloor;
   }
   return items;
+}
+
+// --- 忘れていた種類だけを、いちばん新しい記録に足す（両モード） ---
+function latestFloorRecord() {
+  var dates = loadHistory().filter(function(h) { return h.floor === currentFloor && h.date; })
+    .concat(readFloorLog('diaper_graph_log_', currentFloor)).map(function(r) { return r.date; }).sort();
+  var date = dates[dates.length - 1];
+  return date ? { date: date, vals: pastRecordOf(currentFloor, date) } : null;
+}
+
+function screenHasNumber(pid) {
+  var s = state[currentFloor][pid];
+  return !!(s.stockBoxes || s.stockBags || s.orderQty);
+}
+
+// 未保存の入力が画面にある間は出さない（今回の入力中に、前回の記録へ足すのを防ぐ）
+function updateAddOneBtn() {
+  var btn = document.getElementById('add-one-btn');
+  if (!btn) return;
+  var typing = _inputDate[currentFloor] && products.some(function(p) { return screenHasNumber(p.id); });
+  var rec = typing ? null : latestFloorRecord();
+  btn.style.display = rec ? 'block' : 'none';
+  if (rec) btn.textContent = '➕ 忘れた種類を足す（' + floorLabel(currentFloor) + '・' + shortDate(rec.date) + 'の記録）';
+}
+
+function stockText(v) {
+  if (v.boxes === '' && v.bags === '') return '記録なし';
+  return ((v.boxes ? v.boxes + '箱' : '') + (v.bags ? v.bags + '袋' : '')) || '0';
+}
+function orderText(v) { return v.qty ? v.qty + '箱' : '0'; }
+
+function closeAddOne() {
+  var el = document.getElementById('add-one-overlay');
+  if (el) el.remove();
+}
+
+function addOneBox(title, body) {
+  closeAddOne();
+  var overlay = document.createElement('div');
+  overlay.id = 'add-one-overlay';
+  overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.4);z-index:10000;display:flex;align-items:center;justify-content:center';
+  overlay.innerHTML = '<div style="position:relative;background:#fff;color:#1a1a1a;border-radius:12px;padding:18px 16px;max-width:420px;width:92%;max-height:88%;overflow-y:auto;box-sizing:border-box;box-shadow:0 4px 20px rgba(0,0,0,0.2)">'
+    + '<button onclick="closeAddOne()" aria-label="閉じる" style="position:absolute;top:6px;right:6px;width:44px;height:44px;border:none;background:none;color:var(--ink-3);font-size:24px;line-height:1;cursor:pointer;font-family:inherit">×</button>'
+    + '<div style="font-size:18px;font-weight:800;color:#1a4a3a;margin-right:40px;line-height:1.5">' + title + '</div>' + body + '</div>';
+  document.body.appendChild(overlay);
+}
+
+function openAddOne() {
+  var rec = latestFloorRecord();
+  if (!rec) return;
+  var empty = [], filled = [];
+  pastProducts().forEach(function(p) {
+    var v = rec.vals[p.id];
+    (v.boxes || v.bags || v.qty ? filled : empty).push(p);
+  });
+  var list = function(title, ps) {
+    if (!ps.length) return '';
+    return '<div style="margin:14px 0 6px;font-size:13px;font-weight:700;color:var(--ink-3)">' + title + '</div>' + ps.map(function(p) {
+      var v = rec.vals[p.id];
+      return '<button class="add-one-item" onclick="openAddOneForm(' + p.id + ',\'' + rec.date + '\')" style="display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;min-height:48px;margin-bottom:6px;padding:8px 12px;border:1.5px solid #a5c8a5;border-radius:10px;background:#fff;color:#1a1a1a;cursor:pointer;font-family:inherit;text-align:left">'
+        + '<b style="font-size:16px">' + transferProductName(p) + '</b><span style="font-size:13px;color:var(--ink-3)">在庫 ' + stockText(v) + '／注文 ' + orderText(v) + '</span></button>';
+    }).join('');
+  };
+  addOneBox('➕ ' + floorLabel(currentFloor) + '　' + pastDateLabel(rec.date) + 'の記録',
+    '<div style="font-size:14px;margin-top:4px">足したい種類を押してください</div>'
+    + list('在庫も注文も0の種類', empty) + list('記録がある種類（直せます）', filled));
+}
+
+function openAddOneForm(pid, date) {
+  var p = products.find(function(x) { return x.id === pid; });
+  var v = pastRecordOf(currentFloor, date)[pid];
+  var isToday = date === getTodayStr().replace(/-/g, '/');
+  var field = function(key, label, unit, bg) {
+    return '<label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:16px;font-weight:700"><span style="width:52px">' + label + '</span>'
+      + '<input type="number" inputmode="numeric" min="0" id="add-one-' + key + '" value="' + (v[key] || '') + '" placeholder="' + (v[key] === 0 || key === 'qty' ? '0' : '') + '"'
+      + ' style="flex:1;min-width:0;height:52px;font-size:22px!important;font-weight:700;text-align:center;font-family:inherit;border:1.5px solid #ccc;border-radius:8px;background:' + bg + ';color:#1a1a1a;box-sizing:border-box;padding:0">' + unit + '</label>';
+  };
+  addOneBox(transferProductName(p),
+    '<div style="font-size:14px;color:var(--ink-3)">' + floorLabel(currentFloor) + '　' + pastDateLabel(date) + 'の記録</div>'
+    + (isToday ? '' : '<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#fff5f5;color:var(--danger);font-size:14px;font-weight:700;line-height:1.6">在庫は ' + shortDate(date) + ' に数えた数を入れてください（今日の数ではありません）</div>')
+    + field('boxes', '在庫', '箱', '#fffde7') + field('bags', '', '袋', '#eef2ff') + field('qty', '注文', '箱', '#fff5f5')
+    + '<div style="display:flex;gap:10px;margin-top:16px">'
+    + '<button onclick="openAddOne()" style="flex:1;padding:14px 4px;border:2px solid #ddd;border-radius:12px;background:#f5f5f5;color:var(--ink-3);font-size:15px;font-weight:700;cursor:pointer;font-family:inherit">戻る</button>'
+    + '<button id="add-one-save" onclick="confirmAddOne(' + pid + ',\'' + date + '\')" style="flex:2;padding:14px 4px;border:2px solid var(--order);border-radius:12px;background:var(--order);color:#fff;font-size:16px;font-weight:800;cursor:pointer;font-family:inherit">この種類だけ保存</button></div>');
+}
+
+function confirmAddOne(pid, date) {
+  var floor = currentFloor, p = products.find(function(x) { return x.id === pid; });
+  var old = pastRecordOf(floor, date)[pid];
+  var read = function(key) {
+    var t = document.getElementById('add-one-' + key).value;
+    return t === '' ? '' : Math.max(0, parseInt(t) || 0);
+  };
+  var v = { boxes: read('boxes'), bags: read('bags'), qty: read('qty') || 0 };
+  // 空欄のままの「記録なし」はそのまま残し、それ以外の空欄は0とする
+  if (v.boxes !== '' || v.bags !== '' || old.boxes !== '' || old.bags !== '') { v.boxes = v.boxes || 0; v.bags = v.bags || 0; }
+  var lines = [];
+  if (stockText(old) !== stockText(v)) lines.push('在庫　' + stockText(old) + ' → ' + stockText(v));
+  var qtyChanged = (old.qty || 0) !== v.qty;
+  if (qtyChanged) lines.push('注文　' + orderText(old) + ' → ' + orderText(v));
+  if (!lines.length) { showToast('⚠ 数が変わっていません'); return; }
+  showConfirmMobile(floorLabel(floor) + '　' + pastDateLabel(date) + '\n' + transferProductName(p) + '\n' + lines.join('\n')
+    + '\n\nほかの種類は変わりません。' + (qtyChanged ? '\n※ 出した注文書も直してください' : ''), function() {
+    var change = {};
+    change[pid] = v;
+    saveSomeProducts(floor, date, change);
+    // 確定した数字が画面に残っているときは合わせる（次の確定で元に戻るのを防ぐ）
+    if (date === getTodayStr().replace(/-/g, '/') && _screenSavedDate[floor] === getTodayStr()) {
+      Object.assign(state[floor][pid], { stockBoxes: v.boxes || 0, stockBags: v.bags || 0, orderQty: v.qty });
+      markScreenSaved(floor);
+      syncInputsToState();
+    }
+    openAddOne();
+    showToast('✅ ' + transferProductName(p) + 'を保存しました');
+  }, null, '保存する', 'いいえ');
+}
+
+// 今日の記録があるのに、画面には一部の種類しか入っていないとき、足すだけにするか尋ねる。尋ねたら true
+function askAddTyped() {
+  var floor = currentFloor, today = getTodayStr();
+  if (_screenSavedDate[floor] === today) return false;
+  var date = today.replace(/-/g, '/'), rec = pastRecordOf(floor, date);
+  if (!rec) return false;
+  var typed = pastProducts().filter(function(p) { return screenHasNumber(p.id); });
+  var missing = products.some(function(p) { var v = rec[p.id]; return !screenHasNumber(p.id) && (v.boxes || v.bags || v.qty); });
+  if (!typed.length || !missing) return false;
+  // 画面で空いている在庫・注文は、記録の数を残す
+  var change = {};
+  var lines = typed.map(function(p) {
+    var s = state[floor][p.id], old = rec[p.id], hasStock = s.stockBoxes || s.stockBags;
+    var v = change[p.id] = {
+      boxes: hasStock ? s.stockBoxes || 0 : old.boxes, bags: hasStock ? s.stockBags || 0 : old.bags,
+      qty: s.orderQty || old.qty || 0
+    };
+    return '<div style="padding:4px 0;border-bottom:1px solid #eee"><b>' + transferProductName(p) + '</b>　在庫 ' + stockText(v) + '／注文 ' + orderText(v) + '</div>';
+  });
+  addOneBox(floorLabel(floor) + 'は今日の記録があります',
+    '<div style="font-size:15px;line-height:1.7;margin:6px 0">今入れた種類だけを足しますか？<br>ほかの種類は、保存した数のまま残ります。</div>'
+    + '<div style="font-size:14px;margin-bottom:14px">' + lines.join('') + '</div>'
+    + '<button id="add-typed-ok" style="width:100%;padding:14px;border:2px solid var(--order);border-radius:12px;background:var(--order);color:#fff;font-size:17px;font-weight:800;cursor:pointer;font-family:inherit">入れた種類だけ足す</button>'
+    + '<button id="add-typed-all" style="width:100%;margin-top:10px;padding:12px;border:1px solid #ccc;border-radius:12px;background:#f5f5f5;color:#555;font-size:14px;cursor:pointer;font-family:inherit">全部上書きする（ほかの種類は0になります）</button>');
+  document.getElementById('add-typed-ok').onclick = function() {
+    closeAddOne();
+    saveSomeProducts(floor, date, change);
+    // 保存した全種類を画面に出す。在庫の記録がそろっていない日は、0で上書きしないよう空にする
+    var input = savedTodayInput();
+    if (input) loadSavedInput(floor, input);
+    else { resetFloorInput(floor); redrawAfterReset(); }
+    showToast('✅ 入れた種類だけ足しました');
+  };
+  document.getElementById('add-typed-all').onclick = function() { closeAddOne(); confirmOrder(true); };
+  return true;
+}
+
+// 納品日の在庫予想（注文日から納品日までの使用分を引く）
+function thuExpectOf(p, date, deliveryIso, v) {
+  var d = parseHistDate(date), end = new Date(deliveryIso + 'T00:00:00');
+  var days = Math.max(0, Math.round((end - d) / 86400000));
+  var stock = (v.boxes || 0) * p.perBox + (v.bags || 0) * p.perBag + (v.qty || 0) * p.perBox;
+  if (p.weeklyFixed === null) return Math.max(0, stock - (state[currentFloor][p.id].dailyUse || 0) * days - p.perBag);
+  var b = loadSchedule().bathDays, baths = BATHS_BEFORE_DELIVERY_DEFAULT;
+  if (b && b.length) {
+    baths = 0;
+    while (d < end) { d.setDate(d.getDate() + 1); if (b.indexOf(d.getDay()) >= 0) baths++; }
+  }
+  return Math.max(0, stock - Math.round(roomTotalFor(currentFloor, p) * getUsageFactor(p.id)) * baths - p.perBag * 2);
+}
+
+// 保存済みの記録のうち、指定した種類の値だけを差し替える（floor は表示中の階）。
+// change：{ 商品ID: {boxes, bags, qty} }。在庫が両方 '' なら「記録なし」のまま
+function saveSomeProducts(floor, date, change) {
+  var vals = pastRecordOf(floor, date), input = {};
+  var ids = Object.keys(change).map(Number);
+  ids.forEach(function(id) { vals[id] = change[id]; });
+  products.forEach(function(p) {
+    var v = vals[p.id];
+    input[p.id] = { boxes: v.boxes || 0, bags: v.bags || 0, qty: v.qty || 0, unknown: v.boxes === '' && v.bags === '' };
+  });
+  var anyOrder = products.some(function(p) { return input[p.id].qty > 0; });
+  var byDate = function(a, b) { return a.date < b.date ? -1 : 1; };
+  var hist = loadHistory();
+  var h = hist.find(function(x) { return x.date === date && x.floor === floor; });
+  var log = readFloorLog('diaper_graph_log_', floor);
+  var g = log.find(function(x) { return x.date === date; });
+  var thu = null;
+  try { thu = JSON.parse(localStorage.getItem('diaper_thu_record_' + floor) || 'null'); } catch(e) {}
+  var thuSame = !!thu && thu.date === date;
+
+  if (!g || (!h && anyOrder)) {
+    // 在庫だけの日に初めて注文が入るときなど。足りない記録をまとめて作る
+    savePastRecord(floor, date, input);
+    if (anyOrder && !thuSame && (!thu || !thu.date || thu.date < date)) {
+      var isToday = date === getTodayStr().replace(/-/g, '/');
+      var d = isToday ? nextDeliveryDate() : deliveryDateOf(date);
+      thu = { date: date, floor: floor, items: {}, deliveryDate: d.getFullYear() + '-' + ('0'+(d.getMonth()+1)).slice(-2) + '-' + ('0'+d.getDate()).slice(-2) };
+      thuSame = true;
+      ids = products.map(function(p) { return p.id; });
+      // 臨時の納品日は、通常の確定と同じく1回で使い切る
+      var cfg = loadSchedule();
+      if (isToday && cfg.onceDeliveryDate) { cfg.onceDeliveryDate = ''; saveSchedule(cfg); renderScheduleMobile(); }
+    }
+  } else {
+    if (h && !anyOrder) saveHistory(hist.filter(function(x) { return x !== h; }));
+    else if (h) {
+      ids.forEach(function(id) {
+        h.orders[id] = { qty: input[id].qty };
+        var it = (h.items || []).find(function(x) { return x.id === id; });
+        if (it) it.qty = input[id].qty;
+      });
+      saveHistory(hist);
+    }
+    ids.forEach(function(id) {
+      var p = products.find(function(x) { return x.id === id; }), v = input[id], prev = g.data[id];
+      g.data[id] = { s: v.unknown ? null : v.boxes * p.perBox + v.bags * p.perBag, o: v.qty, u: prev && prev.u != null ? prev.u : getUnitPrice(id) };
+    });
+    lsSet('diaper_graph_log_' + floor, JSON.stringify(log));
+
+    // 来週の在庫予想。注文のない「在庫だけの日」は、もともと予想を残さない
+    var sun = readFloorLog('diaper_sun_hist_', floor);
+    var rec = sun.find(function(x) { return x.date === date; });
+    var known = ids.filter(function(id) { return !input[id].unknown; });
+    if (known.length && (rec || h)) {
+      if (!rec) { rec = { date: date, floor: floor, items: {}, stocks: {} }; sun.push(rec); }
+      var items = pastSundayItems(floor, input);
+      known.forEach(function(id) {
+        rec.items[id] = items[id];
+        rec.stocks[id] = { boxes: input[id].boxes, bags: input[id].bags };
+      });
+      sun = sun.sort(byDate).reverse().slice(0, 4);
+      lsSet('diaper_sun_hist_' + floor, JSON.stringify(sun));
+      if (sun[0].date === date) lsSet('diaper_sun_record_' + floor, JSON.stringify(rec));
+    }
+  }
+
+  if (thuSame && !anyOrder) lsRemove('diaper_thu_record_' + floor);
+  else if (thuSame) {
+    if (!thu.deliveryDate) {
+      var dd = deliveryDateOf(date);
+      thu.deliveryDate = dd.getFullYear() + '-' + ('0'+(dd.getMonth()+1)).slice(-2) + '-' + ('0'+dd.getDate()).slice(-2);
+    }
+    ids.forEach(function(id) {
+      if (!input[id].unknown) thu.items[id] = thuExpectOf(products.find(function(x) { return x.id === id; }), date, thu.deliveryDate, input[id]);
+    });
+    lsSet('diaper_thu_record_' + floor, JSON.stringify(thu));
+  }
+
+  renderHistory();
+  renderThuCheck();
+  products.forEach(function(p) { updateCard(p.id); updatePrevBadge(p.id); });
+  refreshOpenPanels();
 }
 
 // --- 階のあいだで移した在庫（管理者のみ） ---
