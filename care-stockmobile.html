@@ -1403,7 +1403,7 @@ function updateCard(pid) {
       const moved = transferNet(currentFloor, p, lastRec.date, getTodayStr().replace(/-/g, '/'));
       const actualUsed = prevStock + prevOrderBoxes * p.perBox + moved - totalStock(p);
       // 実消費は前回記録からの実日数なので、予想側も同じ日数分で比較
-      const predictedUsed = p.weeklyFixed === null ? s.dailyUse * gapDays : Math.round(weeklyNeed(p) / orderSpanWeeks() * gapDays / 7);
+      const predictedUsed = p.weeklyFixed === null ? s.dailyUse * gapDays : Math.round(weeklyNeed(p) * gapDays / 7);
       const gap = actualUsed - predictedUsed;
       gapRow.style.display = isAdminMode ? 'block' : 'none';
       gapEl.textContent = (gap > 0 ? '+' : '') + gap + '枚（予想' + predictedUsed + '枚 実際' + actualUsed + '枚）' + (moved ? ' ' + transferNote(moved, p) : '');
